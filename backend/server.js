@@ -785,6 +785,14 @@ function dedupePorts(ports) {
 // A label URL is used only if it parses as an absolute http(s) URL. Anything
 // else (javascript:, data:, text with quotes meant to break out of HTML) is
 // dropped, and the container falls back to its published port.
+// com.docker.compose.depends_on looks like
+// "db:service_started:false,redis:service_healthy:true". Keep the service
+// names only. Like any label, an image can set it, so the UI escapes them.
+function parseDependsOn(v) {
+  if (!v) return [];
+  return [...new Set(String(v).split(',').map((p) => p.split(':')[0].trim()).filter(Boolean))].slice(0, 50);
+}
+
 function safeLabelUrl(v) {
   if (!v) return null;
   try {
@@ -843,6 +851,10 @@ app.get('/api/containers', async (req, res) => {
             memUsage: Math.round(memUsage / 1024 / 1024),
             memLimit: Math.round(memLimit / 1024 / 1024),
             memPercent: Math.round((memUsage / memLimit) * 1000) / 10,
+            // Cumulative bytes over all interfaces. The topology map turns
+            // two samples into a rate, so the backend stays stateless.
+            netRx: Object.values(s.networks || {}).reduce((a, n) => a + (n.rx_bytes || 0), 0),
+            netTx: Object.values(s.networks || {}).reduce((a, n) => a + (n.tx_bytes || 0), 0),
           };
         } catch {
           stats = { cpu: 0, memUsage: 0, memLimit: 0, memPercent: 0 };
@@ -889,6 +901,9 @@ app.get('/api/containers', async (req, res) => {
         restartCount: (info && info.RestartCount) || 0,
         exitCode: typeof state.ExitCode === 'number' ? state.ExitCode : null,
         oomKilled: !!state.OOMKilled,
+        // For the topology map
+        networks: Object.keys((c.NetworkSettings && c.NetworkSettings.Networks) || {}),
+        dependsOn: parseDependsOn(labels['com.docker.compose.depends_on']),
       };
     }));
 

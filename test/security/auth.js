@@ -213,6 +213,20 @@ function ws(base, container, cookie) {
     }, C_TARGET);
     check('read-only UI: chip shown, no Term or Actions buttons', roUi.chip && !roUi.term && !roUi.actions, JSON.stringify(roUi));
 
+    // Same in the topology map's side panel
+    await rp.click('#mapBtn');
+    await rp.waitForSelector(`[data-tid="c:${C_TARGET}"]`, { timeout: 10000 });
+    await rp.waitForTimeout(2500);
+    const tb = await (await rp.$(`[data-tid="c:${C_TARGET}"] .tn-body`)).boundingBox();
+    await rp.mouse.click(tb.x + tb.width / 2, tb.y + tb.height / 2);
+    await rp.waitForTimeout(300);
+    const roMap = await rp.evaluate(() => {
+      const panel = document.querySelector('.topo-panel');
+      const visible = [...panel.querySelectorAll('.tp-btn')].filter((b) => b.offsetParent !== null).map((b) => b.textContent);
+      return { open: panel.classList.contains('open'), visible };
+    });
+    check('read-only map panel: only Open and Logs', roMap.open && roMap.visible.join() === 'Open,Logs', JSON.stringify(roMap));
+
     // ── No password (the default) ────────────────────────────
     // Must keep working exactly as before: no login, everything allowed.
     const devCfg = await (await fetch(`${DEV}/api/config`)).json();

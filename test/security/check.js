@@ -97,6 +97,8 @@ const OTHER_SITE_PAGE = `<!doctype html><script>
     'alpine', 'sleep', '600');
   docker('run', '-d', '--name', C_PROJECT,
     '--label', `com.docker.compose.project=${PROJECT_PAYLOAD}`,
+    '--label', `com.docker.compose.service=${PROJECT_PAYLOAD}`,
+    '--label', `com.docker.compose.depends_on=${PROJECT_PAYLOAD}:service_started:false`,
     'alpine', 'sleep', '600');
 
   const otherSite = http.createServer((req, res) => {
@@ -170,6 +172,36 @@ const OTHER_SITE_PAGE = `<!doctype html><script>
     check('compose project label shows as plain text in the group header',
       grp.found && grp.text === PROJECT_PAYLOAD && grp.imgs === 0 && !grp.onAttrs && grp.marker === undefined, JSON.stringify(grp));
     await gp.close();
+
+    // Topology map: the same labels end up in bubble names, tooltips and the
+    // side panel. Hover and click the node, then look for injected markup.
+    const mp = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+    mp.on('pageerror', (e) => cspErrors.push(`map page: ${e.message}`));
+    mp.on('console', (m) => { if (/Content Security Policy/i.test(m.text())) cspErrors.push(`map page: ${m.text()}`); });
+    await mp.addInitScript(() => localStorage.setItem('sd-view', 'map'));
+    await mp.goto(BASE, { waitUntil: 'networkidle' });
+    await mp.waitForSelector(`[data-tid="c:${C_PROJECT}"]`, { timeout: 10000 });
+    await mp.waitForTimeout(2500);
+    const nb = await (await mp.$(`[data-tid="c:${C_PROJECT}"] .tn-body`)).boundingBox();
+    await mp.mouse.move(nb.x + nb.width / 2, nb.y + nb.height / 2);
+    await mp.waitForTimeout(200);
+    await mp.mouse.click(nb.x + nb.width / 2, nb.y + nb.height / 2);
+    await mp.waitForTimeout(300);
+    const topo = await mp.evaluate(() => ({
+      panel: document.querySelector('.topo-panel').classList.contains('open'),
+      panelText: document.querySelector('.topo-panel').textContent,
+      imgs: document.querySelectorAll('.topo img').length,
+      onAttrs: [...document.querySelectorAll('.topo *')].some((el) => [...el.attributes].some((a) => /^on/i.test(a.name))),
+      marker: window.__sd_marker,
+    }));
+    check('topology map: project / service / depends_on labels stay plain text',
+      topo.panel && topo.panelText.includes(PROJECT_PAYLOAD) && topo.imgs === 0 && !topo.onAttrs && topo.marker === undefined,
+      JSON.stringify({ ...topo, panelText: topo.panelText.slice(0, 60) }));
+    await mp.close();
+
+    // The map is drawn with DOM calls only; keep it that way.
+    const topoSrc = fs.readFileSync(require('path').join(__dirname, '../../frontend/public/topo.js'), 'utf8');
+    check('topo.js never parses strings as HTML', !/\.(innerHTML|outerHTML)\s*=|insertAdjacentHTML|document\.write/.test(topoSrc));
 
     // CSP as a second line of defense: an inline handler added at runtime must
     // not run. Done in a separate page, because the browser logs the blocked

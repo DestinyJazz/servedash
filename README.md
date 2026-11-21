@@ -29,6 +29,7 @@ It finds all your containers, shows CPU and RAM usage, lets you read the logs, a
 - Built-in web terminal to open a shell inside any running container, no SSH needed
 ![Servedash](assets/terminal.png)
 - Grid and list view, optionally grouped by compose project (see [Groups and hidden containers](#groups-and-hidden-containers))
+- Topology map: compose projects as bubbles, networks, depends_on and published ports, with live status and traffic (see [Topology map](#topology-map))
 - Optional password and read-only mode (see [Password and read-only mode](#password-and-read-only-mode))
 - Dark / light mode
 
@@ -64,6 +65,20 @@ labels:
 Servedash also reads `homepage.href` if you already use it, so existing Homepage labels work without changes. The older `dashboard.url` label is still supported too.
 
 The value has to be a full `http://` or `https://` URL. Anything else is ignored and Servedash falls back to the published port.
+
+## Topology map
+
+Click the map icon next to the grid and list buttons. Every compose project becomes a bubble with its containers inside, networks are the small diamonds that connect them, `depends_on` shows as dashed arrows, and containers with published ports hang off the globe on the left.
+
+The map moves with your containers:
+
+- Running containers breathe, faster when they use more CPU. The ring around a node is its CPU, and its size follows memory use.
+- Unhealthy containers glow and shake, a container stuck in a restart loop gets a spinning ring, and stopped ones turn grey and sink a little.
+- Dots running along a network line show that container's traffic (blue going out, green coming in). Docker only reports traffic per container, so the dots show how busy a container is, not which container it is talking to.
+
+Drag a node to move it (it stays where you drop it, double-click to let it go), scroll to zoom, drag the background to pan. Hover a node to highlight what it's connected to, click it for Open / Logs / Term / Actions. Click a bubble's name to fold the whole project into one node. Search and filters fade out the containers that don't match. The layout is saved in your browser.
+
+If your system asks for reduced motion, the map is drawn without the animations.
 
 ## Groups and hidden containers
 
@@ -191,6 +206,7 @@ Since 1.3.3, Servedash only accepts actions and terminal connections from its ow
 - 内置网页终端：直接在浏览器里打开任意运行中容器的交互式 shell，不需要 SSH
 ![Servedash](assets/terminal.png)
 - 支持 Grid 和 List 两种视图，可以按 compose 项目分组（见「分组和隐藏容器」）
+- 拓扑图：compose 项目是一个个气泡，显示 network、depends_on 和对外端口，状态和流量都是实时的（见「拓扑图」）
 - 可选的密码和只读模式（见「密码和只读模式」）
 - 深色 / 浅色主题切换
 
@@ -226,6 +242,20 @@ labels:
 如果你已经在用 `homepage.href`，Servedash 也会读取，现有的 Homepage label 不用改动就能用。旧的 `dashboard.url` label 同样仍然支持。
 
 值必须是完整的 `http://` 或 `https://` 网址。其他格式会被忽略，Servedash 会改用发布的端口。
+
+## 拓扑图
+
+点 grid、list 按钮旁边的拓扑图标。每个 compose 项目是一个气泡，容器在里面；network 是连接它们的小菱形；`depends_on` 是虚线箭头；有对外端口的容器连到左边的地球。
+
+图会跟着容器一起动：
+
+- 运行中的容器会"呼吸"，CPU 越高呼吸越快。节点外圈是 CPU，大小跟着内存用量。
+- 不健康的容器会发光、抖动；卡在重启循环的容器有一圈旋转的虚线；停止的容器变灰、往下沉一点。
+- network 线上流动的点是这个容器的流量（蓝色出去、绿色进来）。Docker 只提供每个容器的总流量，所以这些点表示容器有多忙，不是它在和哪个容器通信。
+
+拖动节点可以移动它（放下后会固定，双击解除），滚轮缩放，拖背景平移。鼠标移到节点上会高亮和它相连的东西，点击可以 Open / Logs / Term / Actions。点气泡的名字可以把整个项目收成一个节点。搜索和筛选会让不符合的容器变淡。布局会存在浏览器里。
+
+如果系统设定了"减少动态效果"，拓扑图会不带动画显示。
 
 ## 分组和隐藏容器
 

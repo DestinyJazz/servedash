@@ -46,13 +46,18 @@ themeBtn.addEventListener('click', () => {
 /* VIEW TOGGLE */
 const gridBtn = document.getElementById('gridBtn');
 const listBtn = document.getElementById('listBtn');
+const mapBtn = document.getElementById('mapBtn');
 function setView(v) {
+  if (viewMode === 'map' && v !== 'map') stopTopo();
   viewMode = v;
   localStorage.setItem('sd-view', v);
   gridBtn.classList.toggle('active', v === 'grid');
   listBtn.classList.toggle('active', v === 'list');
+  mapBtn.classList.toggle('active', v === 'map');
+  document.body.classList.toggle('map-view', v === 'map');
   render();
 }
+mapBtn.addEventListener('click', () => setView('map'));
 gridBtn.addEventListener('click', () => setView('grid'));
 const groupBtn = document.getElementById('groupBtn');
 groupBtn.classList.toggle('active', groupMode);
@@ -71,6 +76,8 @@ listBtn.addEventListener('click', () => setView('list'));
 // init button state
 gridBtn.classList.toggle('active', viewMode === 'grid');
 listBtn.classList.toggle('active', viewMode === 'list');
+mapBtn.classList.toggle('active', viewMode === 'map');
+document.body.classList.toggle('map-view', viewMode === 'map');
 
 /* TOAST */
 function toast(msg, type = 'ok') {
@@ -114,7 +121,7 @@ async function loadContainers(isAuto = false) {
     // On auto-refresh, patch data in place to avoid a full re-render
     // (no flicker, keeps scroll position, drag order, open menus).
     // Fall back to full render if the container set changed structurally.
-    if (isAuto && canPatch(containers, fresh)) {
+    if (isAuto && viewMode !== 'map' && canPatch(containers, fresh)) {
       containers = fresh;
       patchContainers();
       if (groupMode) patchGroupSummaries();
@@ -475,6 +482,9 @@ function updateBadge(c, compact) {
 
 function render() {
   const wrap = document.getElementById('container');
+  // The map updates itself in place (and keeps non-matching containers,
+  // faded, so the layout doesn't jump while you search).
+  if (viewMode === 'map') { renderTopo(); return; }
   const items = ordered(filtered());
   if (!items.length) {
     wrap.innerHTML = `<div class="${viewMode === 'grid' ? 'grid' : ''}"><div class="empty"><div class="empty-icon">🔍</div><h3>No containers found</h3><p>Try adjusting your filter or search.</p></div></div>`;

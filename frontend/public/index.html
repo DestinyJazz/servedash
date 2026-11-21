@@ -170,6 +170,144 @@ button{cursor:pointer;border:none;background:none;font-family:inherit;color:inhe
 .hidden-btn.warn{color:var(--yellow);border-color:var(--yellow)}
 .hidden-btn.active.warn{color:#fff}
 
+/* ── TOPOLOGY MAP ─────────────────────────────────────────── */
+.topo{position:relative;height:calc(100vh - 250px);min-height:520px;border:1px solid var(--border);border-radius:var(--r);
+  background:var(--surface);background-image:radial-gradient(var(--border) 1px,transparent 1px);background-size:22px 22px;
+  overflow:hidden;touch-action:none;animation:up .25s ease both}
+.topo-svg{width:100%;height:100%;display:block;cursor:grab;user-select:none;-webkit-user-select:none;will-change:transform}
+/* while the layout moves, per-node animations are off (see topo.js frame()) */
+.topo.moving .tn:not(.enter) .tn-core,.topo.moving .tn:not(.ripple) .tn-halo,.topo.moving .tn-spin{animation:none}
+.topo-svg.panning{cursor:grabbing}
+.topo-svg text{font-family:var(--sans)}
+.tn{cursor:pointer;transition:opacity .25s}
+.tn:focus{outline:none}
+.tn:focus-visible .tn-body,.tn:focus-visible .th-body{stroke:var(--accent);stroke-width:3}
+.tn.faded,.hull.faded{opacity:.15}
+.topo.has-focus .tn:not(.hl){opacity:.2}
+.topo.has-focus .tl:not(.hl){opacity:.1}
+.topo.has-focus .tp{opacity:.25}
+.tn.leave{opacity:0;transition:opacity .3s}
+
+/* container node */
+.tn-core,.tn-halo,.tn-spin{transform-box:fill-box;transform-origin:center}
+.tn-body{fill:var(--surface2);stroke:var(--text3);stroke-width:2}
+.tc.running .tn-body{stroke:var(--green)}
+.tc.unhealthy .tn-body{stroke:var(--orange)}
+.tc.paused .tn-body{stroke:var(--yellow)}
+.tc.restarting .tn-body{stroke:var(--purple)}
+.tc.exited .tn-body,.tc.dead .tn-body{fill:var(--bg);stroke:var(--text3);stroke-dasharray:3 3}
+.tc.exited,.tc.dead{filter:grayscale(1)}
+.tc.exited:not(.faded),.tc.dead:not(.faded){opacity:.7}
+.tn-init{fill:var(--accent);font:600 10px var(--mono);text-anchor:middle;pointer-events:none}
+.tc.exited .tn-init,.tc.dead .tn-init{fill:var(--text3)}
+.tn-name{fill:var(--text2);font-size:10px;font-weight:500;text-anchor:middle;pointer-events:none}
+.tn.hl .tn-name,.tn:hover .tn-name{fill:var(--text)}
+.tn-ringbg{fill:none;stroke:var(--border);stroke-width:3}
+.tc:not(.running):not(.unhealthy) .tn-ringbg{display:none}
+.tn-cpu{fill:none;stroke:var(--accent);stroke-width:3;stroke-linecap:round}
+.tn-cpu.warn{stroke:var(--yellow)}
+.tn-cpu.hot{stroke:var(--red)}
+.tn-halo{fill:transparent;stroke:none}
+.tn-spin{fill:none;stroke:var(--purple);stroke-width:2;stroke-dasharray:4 5;display:none}
+.tc.restarting .tn-spin{display:inline;animation:spin 1.1s linear infinite}
+.tn-up{fill:var(--orange);font-size:12px;font-weight:700;pointer-events:none}
+.tn-rc{fill:var(--purple);font:600 9px var(--mono);pointer-events:none}
+.tn-pause{fill:var(--yellow);font-size:9px;display:none;pointer-events:none}
+.tc.paused .tn-pause{display:inline}
+.tc.paused .tn-init{display:none}
+.tn-pin,.tn-sock{font-size:10px;display:none;pointer-events:none}
+.tn.pinned .tn-pin{display:inline}
+.tc.self .tn-sock{display:inline}
+/* alive: breathing with CPU, shaking when unhealthy, a ripple on state change */
+.tc.running .tn-core{animation:tbreathe var(--bp,3s) ease-in-out infinite}
+.tc.unhealthy .tn-core{animation:tjitter .45s linear infinite}
+.tc.unhealthy .tn-halo{fill:var(--orange);animation:tglow 1.3s ease-in-out infinite}
+.tn.enter .tn-core{animation:tpop .55s cubic-bezier(.34,1.56,.64,1)}
+.tn.ripple .tn-halo{stroke:var(--accent);stroke-width:2;animation:tripple .9s ease-out}
+@keyframes tbreathe{0%,100%{transform:scale(1)}50%{transform:scale(1.07)}}
+@keyframes tjitter{0%,100%{transform:translate(0,0)}25%{transform:translate(.9px,-.7px)}50%{transform:translate(-.8px,.6px)}75%{transform:translate(.6px,.8px)}}
+@keyframes tglow{0%,100%{opacity:.06}50%{opacity:.32}}
+@keyframes tpop{from{transform:scale(0)}to{transform:scale(1)}}
+@keyframes tripple{from{opacity:.9;transform:scale(1)}to{opacity:0;transform:scale(2.3)}}
+
+/* network hub, globe, folded project */
+.th-body{fill:var(--surface3);stroke:var(--text3);stroke-width:1.5}
+.th.hl .th-body,.th.focus .th-body{fill:var(--accent);stroke:var(--accent)}
+.th-name{font-family:var(--mono);font-size:9px}
+.tw-body{fill:var(--surface2);stroke:var(--accent);stroke-width:1.5}
+.tw-icon{font-size:20px;pointer-events:none}
+.ts-body{fill:var(--surface2);stroke:var(--text3);stroke-width:1.5}
+.ts.bad .ts-body{stroke:var(--red)}
+.ts-count{fill:var(--text);font:700 13px var(--mono);pointer-events:none}
+.ts-name{font-size:11px;font-weight:600;fill:var(--text)}
+.ts-arc{fill:none;stroke-width:4;stroke-linecap:butt}
+.ts-arc.running{stroke:var(--green)} .ts-arc.unhealthy{stroke:var(--orange)} .ts-arc.restarting{stroke:var(--purple)}
+.ts-arc.paused{stroke:var(--yellow)} .ts-arc.exited{stroke:var(--red)}
+
+/* links and traffic */
+.tl{stroke:var(--border2);stroke-width:1.3;transition:opacity .2s}
+.tl.dep{stroke:var(--text3);stroke-dasharray:5 4;marker-end:url(#tarrow)}
+.tl.port{stroke:var(--accent);stroke-opacity:.45;stroke-dasharray:2 4}
+.tl.hl{stroke:var(--accent);stroke-opacity:1;stroke-width:1.8}
+.tarrow{fill:var(--text3)}
+.tl-label{fill:var(--accent);font:500 9px var(--mono);text-anchor:middle;pointer-events:none}
+.tp{pointer-events:none}
+.tp.tx{fill:var(--accent)}
+.tp.rx{fill:var(--green)}
+
+/* project bubbles */
+/* one neutral style for every project: a faint dashed outline, no fill */
+.hull-path{fill:transparent;stroke:var(--text3);stroke-opacity:.5;stroke-width:1.2;stroke-dasharray:5 5;transition:stroke-opacity .2s}
+.hull:hover .hull-path{stroke-opacity:.9}
+.hull-name{fill:var(--text);font-size:12px;font-weight:700;text-anchor:middle;cursor:pointer}
+.hull-name:hover{fill:var(--accent)}
+.hull-sum{fill:var(--text2);font:500 9px var(--mono);text-anchor:middle;cursor:pointer}
+.hull-sum.bad{fill:var(--red)}
+
+/* overlays: controls, legend, tooltip, side panel */
+.topo-ctrl{position:absolute;top:10px;left:10px;display:flex;gap:4px;flex-wrap:wrap}
+.topo-cbtn{padding:4px 9px;border-radius:6px;border:1px solid var(--border);background:var(--surface2);font-size:.7rem;font-weight:500;color:var(--text2)}
+.topo-cbtn:hover{color:var(--text);border-color:var(--border2)}
+.topo-legend{position:absolute;left:10px;bottom:10px;max-width:calc(100% - 20px);display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;
+  padding:7px 10px;border-radius:8px;background:var(--surface);border:1px solid var(--border);font-size:.68rem;color:var(--text2)}
+.topo-legend label{display:flex;align-items:center;gap:5px;cursor:pointer}
+.topo-legend input{accent-color:var(--accent)}
+.lg-sw{display:inline-block;width:16px;height:0;border-top:2px solid var(--border2)}
+.lg-dep{border-top:2px dashed var(--text3)}
+.lg-port{border-top:2px dotted var(--accent)}
+.lg-bridge{border-top:2px solid var(--text3)}
+.lg-note{flex-basis:100%;color:var(--text3)}
+.lg-dot{display:inline-block;width:6px;height:6px;border-radius:50%;vertical-align:middle}
+.lg-dot.tx{background:var(--accent)}
+.lg-dot.rx{background:var(--green)}
+.topo-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--text3);font-size:.85rem;pointer-events:none}
+.topo-tip{position:absolute;display:none;pointer-events:none;z-index:3;max-width:280px;padding:8px 10px;border-radius:8px;
+  background:var(--surface);border:1px solid var(--border2);box-shadow:var(--shadow);font-size:.74rem}
+.tt-title{font-weight:600;margin-bottom:2px;word-break:break-all}
+.tt-line{color:var(--text2);font-family:var(--mono);font-size:.66rem;line-height:1.5;word-break:break-word}
+.topo-panel{position:absolute;top:10px;right:10px;width:280px;max-width:calc(100% - 20px);max-height:calc(100% - 20px);overflow:auto;
+  display:none;padding:14px;border-radius:10px;background:var(--surface);border:1px solid var(--border2);box-shadow:var(--shadow);font-size:.78rem;z-index:4}
+.topo-panel.open{display:block;animation:modalIn .18s ease}
+.tp-head{display:flex;align-items:center;gap:8px}
+.tp-name{flex:1;font-weight:700;font-size:.92rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tp-close{width:24px;height:24px;border-radius:6px;color:var(--text2)}
+.tp-close:hover{background:var(--surface3);color:var(--text)}
+.tp-sub{margin-top:2px;font-family:var(--mono);font-size:.68rem;color:var(--text2);word-break:break-all}
+.tp-status{display:flex;align-items:center;gap:6px;margin-top:10px}
+.tp-info{margin-top:10px;display:flex;flex-direction:column;gap:3px}
+.tp-line{font-family:var(--mono);font-size:.68rem;color:var(--text2);word-break:break-word}
+.tp-actions{display:flex;flex-wrap:wrap;gap:5px;margin-top:12px}
+.tp-btn{padding:5px 10px;border-radius:6px;border:1px solid var(--border);background:var(--surface2);font-size:.72rem;font-weight:500}
+.tp-btn:hover:not(:disabled){border-color:var(--border2);background:var(--surface3)}
+.tp-btn:disabled{opacity:.4;cursor:default}
+.tp-btn.stop{color:var(--red)}
+.tp-up{color:var(--orange)}
+.tp-hint{margin-top:10px;font-size:.66rem;color:var(--text3)}
+[data-readonly="true"] .tp-btn.term,[data-readonly="true"] .tp-act{display:none}
+body.map-view .sort-btns,body.map-view #groupBtn{display:none}
+@media (max-width:700px){.topo{height:calc(100vh - 200px)}.topo-panel{left:10px;width:auto}}
+@media (prefers-reduced-motion:reduce){.topo,.topo *{animation:none!important;transition:none!important}}
+
 /* COMPOSE GROUPS */
 .group+.group{margin-top:18px}
 .group-head{display:flex;align-items:center;gap:8px;width:100%;padding:4px 2px 8px;margin-bottom:10px;
@@ -531,6 +669,9 @@ button{cursor:pointer;border:none;background:none;font-family:inherit;color:inhe
     <button class="icon-btn active" id="gridBtn" title="Grid view">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
     </button>
+    <button class="icon-btn" id="mapBtn" title="Topology map">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5" cy="12" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M7.3 11 15.7 6.2M7.3 13 15.7 17.8"/></svg>
+    </button>
     <button class="icon-btn" id="listBtn" title="List view">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
     </button>
@@ -617,6 +758,7 @@ button{cursor:pointer;border:none;background:none;font-family:inherit;color:inhe
 <script src="vendor/xterm/xterm.min.js"></script>
 <script src="vendor/xterm/xterm-addon-fit.min.js"></script>
 
+<script src="topo.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
