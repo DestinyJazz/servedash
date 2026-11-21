@@ -95,6 +95,10 @@ All optional, set via environment variables in `docker-compose.yml`:
 | `PORT` | `3000` | Port Servedash listens on |
 | `REFRESH_INTERVAL` | `0` | Auto-refresh container status, in seconds. 0 = off |
 | `UPDATE_CHECK_INTERVAL` | `0` | Auto-check for image updates, in minutes. 0 = manual only |
+| `SERVEDASH_PASSWORD` | (none) | Require this password to use Servedash. See below |
+| `SERVEDASH_PASSWORD_FILE` | (none) | Read the password from a file instead (e.g. a Docker secret) |
+| `READ_ONLY` | `false` | `true` turns off start/stop, the terminal and image updates |
+| `HIDE_PASSWORD_WARNING` | `false` | `true` hides the "No password" badge when you run without a password on purpose |
 
 To keep your drag order across restarts, mount a volume at `/app-data`:
 
@@ -102,6 +106,25 @@ To keep your drag order across restarts, mount a volume at `/app-data`:
 volumes:
   - servedash-data:/app-data
 ```
+
+## Password and read-only mode
+
+A password is optional. Without one, Servedash works as before, but anyone who can reach the Servedash port can open a terminal in your containers, which is the same as root on the host. The page shows a yellow "No password" badge to remind you. If you run without a password on purpose (for example behind a proxy that already asks for a login), set `HIDE_PASSWORD_WARNING=true` to hide it.
+
+Set a password in `docker-compose.yml`:
+
+```yaml
+environment:
+  - SERVEDASH_PASSWORD=choose-a-long-password
+```
+
+Servedash then asks for it before showing anything, and the API and terminal need a login too. You stay logged in for 30 days, or until Servedash restarts. After 10 wrong passwords from one address, logins are blocked for 15 minutes.
+
+To keep the password out of the compose file, use `SERVEDASH_PASSWORD_FILE=/run/secrets/servedash_password` with a Docker secret. If that file can't be read, Servedash refuses to start rather than run without a password.
+
+If you only want to watch your containers, add `READ_ONLY=true`. Start, stop, restart, the terminal and one-click updates are then turned off in the backend, not just hidden in the page. It works with or without a password.
+
+Behind a reverse proxy, the login limit counts the proxy as one address, so it applies to everyone at once.
 
 ## Change the port
 
@@ -117,7 +140,7 @@ docker compose -f docker-compose.dev.yml up -d --build
 
 ## Security
 
-Servedash mounts the Docker socket read-write. The built-in terminal (`docker exec`) and one-click image updates (pull/stop/create/remove) need it, and that access is the same as root on the host. Don't expose Servedash to the internet. Keep it on your local network, or put it behind a reverse proxy with authentication.
+Servedash mounts the Docker socket read-write. The built-in terminal (`docker exec`) and one-click image updates (pull/stop/create/remove) need it, and that access is the same as root on the host. Don't expose Servedash to the internet. Keep it on your local network, set a password (see above), or put it behind a reverse proxy with authentication.
 
 Since 1.3.3, Servedash only accepts actions and terminal connections from its own page. A website open in another tab can't stop your containers or open a shell through Servedash. Labels are treated as untrusted too, because an image can set them in its Dockerfile, so a label can't put scripts into the page.
 
@@ -220,6 +243,10 @@ Servedash 可以检查容器是否有新版镜像。有的话，卡片上会显�
 | `PORT` | `3000` | Servedash 监听的端口 |
 | `REFRESH_INTERVAL` | `0` | 容器状态自动刷新，单位秒。0 = 关闭 |
 | `UPDATE_CHECK_INTERVAL` | `0` | 自动检查镜像更新，单位分钟。0 = 只手动 |
+| `SERVEDASH_PASSWORD` | （无） | 使用 Servedash 需要输入这个密码，见下面 |
+| `SERVEDASH_PASSWORD_FILE` | （无） | 从文件读取密码（例如 Docker secret） |
+| `READ_ONLY` | `false` | `true` 会关掉启动/停止、终端和镜像更新 |
+| `HIDE_PASSWORD_WARNING` | `false` | `true` 会隐藏 "No password" 标记，适合刻意不设密码的情况 |
 
 要让拖拽顺序在重启后保留，挂载一个卷到 `/app-data`：
 
@@ -227,6 +254,25 @@ Servedash 可以检查容器是否有新版镜像。有的话，卡片上会显�
 volumes:
   - servedash-data:/app-data
 ```
+
+## 密码和只读模式
+
+密码是可选的。不设密码时，Servedash 和以前一样能用，但任何能连到 Servedash 端口的人都能打开容器的终端，等于拿到宿主机的 root。页面上会显示黄色的 "No password" 标记提醒你。如果你是刻意不设密码（例如反向代理已经要求登录），可以设 `HIDE_PASSWORD_WARNING=true` 把它隐藏。
+
+在 `docker-compose.yml` 里设置密码：
+
+```yaml
+environment:
+  - SERVEDASH_PASSWORD=设一个够长的密码
+```
+
+设了之后，Servedash 会先要求登录才显示内容，API 和终端也都需要登录。登录状态保持 30 天，Servedash 重启后要重新登录。同一个地址输错 10 次密码，会被挡 15 分钟。
+
+不想把密码写在 compose 文件里，可以用 Docker secret 加上 `SERVEDASH_PASSWORD_FILE=/run/secrets/servedash_password`。如果读不到这个文件，Servedash 会直接拒绝启动，不会在没有密码的情况下运行。
+
+如果只想看容器状态，加上 `READ_ONLY=true`。启动、停止、重启、终端和一键更新都会在后端关掉，不只是在页面上隐藏按钮。有没有设密码都可以用。
+
+放在反向代理后面时，登录次数限制会把代理当成同一个地址，也就是对所有人一起计算。
 
 ## 修改端口
 
@@ -242,7 +288,7 @@ docker compose -f docker-compose.dev.yml up -d --build
 
 ## 安全说明
 
-Servedash 以读写方式挂载 Docker socket。内置终端（`docker exec`）和一键镜像更新（pull/stop/create/remove）都需要这个权限，而它等同于宿主机的 root 权限。不要把 Servedash 暴露在公网上，放在内网里，或者放在带认证的反向代理后面。
+Servedash 以读写方式挂载 Docker socket。内置终端（`docker exec`）和一键镜像更新（pull/stop/create/remove）都需要这个权限，而它等同于宿主机的 root 权限。不要把 Servedash 暴露在公网上，放在内网里、设置密码（见上面），或者放在带认证的反向代理后面。
 
 从 1.3.3 起，Servedash 只接受来自它自己页面的操作和终端连接。在其他分页打开的网站，没办法通过 Servedash 停掉你的容器或打开 shell。label 也一律视为不可信，因为镜像可以在 Dockerfile 里设置 label，所以 label 没办法把脚本放进页面。
 

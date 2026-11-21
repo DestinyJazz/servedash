@@ -16,6 +16,16 @@ let nameDir = 'asc';
 let uptimeDir = 'desc';
 let refreshTimer = null;
 let updates = {}; // containerName -> { status }
+let readOnly = false; // from /api/config; the backend enforces it, the UI just hides buttons
+
+// With a password set, an expired or missing session turns every API call
+// into a 401. Send the user to the login page instead of showing errors.
+const nativeFetch = window.fetch.bind(window);
+window.fetch = async (...args) => {
+  const r = await nativeFetch(...args);
+  if (r.status === 401) location.href = '/login';
+  return r;
+};
 
 /* THEME */
 const html = document.documentElement;
@@ -585,7 +595,7 @@ document.getElementById('container').addEventListener('click', (e) => {
       break;
     case 'act':
       e.stopPropagation();
-      if (VALID_ACTIONS.includes(el.dataset.act)) act(id, el.dataset.act, name);
+      if (!readOnly && VALID_ACTIONS.includes(el.dataset.act)) act(id, el.dataset.act, name);
       if (menuWrap) toggleActionsMenu(menuWrap);
       break;
     case 'update':
@@ -595,7 +605,7 @@ document.getElementById('container').addEventListener('click', (e) => {
       openLogs(id, name);
       break;
     case 'term':
-      openTerminal(id, name);
+      if (!readOnly) openTerminal(id, name);
       break;
   }
 });
@@ -802,6 +812,12 @@ async function openUpdateConfirm(id, name) {
   confirmBtn.textContent = 'Update now';
   document.getElementById('updateOverlay').classList.add('open');
 
+  if (readOnly) {
+    body.textContent = 'A newer image is available. Servedash is in read-only mode, so update this container from the host.';
+    cancelBtn.textContent = 'Close';
+    return;
+  }
+
   let risk;
   try {
     risk = await get(`/api/containers/${id}/update-risk`);
@@ -997,6 +1013,11 @@ async function loadConfig() {
     appVersion = d.version || '';
     const vt = document.getElementById('versionTag');
     if (vt && appVersion) vt.textContent = 'v' + appVersion;
+    readOnly = !!d.readOnly;
+    document.documentElement.dataset.readonly = String(readOnly);
+    document.getElementById('readOnlyChip').hidden = !readOnly;
+    document.getElementById('noAuthChip').hidden = !d.passwordWarning;
+    document.getElementById('logoutBtn').hidden = !d.auth;
     const sec = parseInt(d.refreshInterval, 10) || 0;
     if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
     if (sec > 0) {
@@ -1026,6 +1047,11 @@ function reflectSelfUpdate() {
     ? `A new Servedash version${u.latestVersion ? ` (${u.latestVersion})` : ''} is available — click for release notes`
     : 'View release notes';
 }
+
+document.getElementById('logoutBtn').addEventListener('click', async () => {
+  try { await fetch('/api/logout', { method: 'POST' }); } catch {}
+  location.href = '/login';
+});
 
 /* REFRESH */
 document.getElementById('refreshBtn').addEventListener('click', loadAll);

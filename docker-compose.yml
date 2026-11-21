@@ -18,6 +18,13 @@ services:
       - REFRESH_INTERVAL=15
       # Image update check interval in minutes. 0 = manual only (click the button).
       - UPDATE_CHECK_INTERVAL=0
+      # Require a password (recommended). Without one, anyone who can reach
+      # this port can open a terminal in your containers.
+      # - SERVEDASH_PASSWORD=choose-a-long-password
+      # No password on purpose (e.g. your proxy asks for a login)? Hide the page warning.
+      # - HIDE_PASSWORD_WARNING=true
+      # Watch only: turn off start/stop, the terminal and updates.
+      # - READ_ONLY=true
     healthcheck:
       test: ["CMD", "wget", "--spider", "-qO-", "http://127.0.0.1:3000/"]
       interval: 30s

@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const http = require('http');
+const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
 // Servedash version — keep in sync with the git tag / GHCR image tag on release.
@@ -300,7 +301,180 @@ app.use((req, res, next) => {
 });
 
 app.use(express.json());
-app.use(express.static(path.join(__dirname, '../frontend/public')));
+
+/* ──────────────────────────────────────────────────────────
+   OPTIONAL PASSWORD + READ-ONLY MODE
+   Off unless SERVEDASH_PASSWORD (or SERVEDASH_PASSWORD_FILE, for
+   Docker secrets) is set, so existing setups keep working.
+
+   With a password, every page, API call and the terminal WebSocket
+   needs a session cookie. That also closes DNS rebinding: a page on
+   the attacker's domain can reach this port, but the browser never
+   sends it the cookie, which belongs to the name you log in with.
+
+   READ_ONLY=true blocks everything that changes containers, in the
+   backend. Hiding buttons in the UI is only a convenience: anyone
+   can call the API directly.
+   ────────────────────────────────────────────────────────── */
+
+// Reads NAME, or the file named by NAME_FILE. If a file was given but can't
+// be read, refuse to start: silently running without the password would be
+// worse than not running.
+function readSecretEnv(name) {
+  const file = process.env[`${name}_FILE`];
+  if (file) {
+    try {
+      return fs.readFileSync(file, 'utf8').replace(/\r?\n$/, '');
+    } catch (e) {
+      console.error(`Cannot read ${name}_FILE (${file}): ${e.message}`);
+      process.exit(1);
+    }
+  }
+  return process.env[name] || '';
+}
+
+const PASSWORD = readSecretEnv('SERVEDASH_PASSWORD');
+const AUTH_ENABLED = PASSWORD.length > 0;
+const envFlag = (name) => /^(1|true|yes|on)$/i.test(process.env[name] || '');
+const READ_ONLY = envFlag('READ_ONLY');
+// For people who run without a password on purpose (e.g. behind an
+// authenticating proxy): hides the "No password" badge in the page. The
+// startup log still says so.
+const HIDE_PASSWORD_WARNING = envFlag('HIDE_PASSWORD_WARNING');
+
+// Compare fixed-length hashes so the comparison takes the same time no
+// matter how much of the password matched.
+const PASSWORD_HASH = crypto.createHash('sha256').update(PASSWORD).digest();
+function passwordMatches(input) {
+  const h = crypto.createHash('sha256').update(String(input)).digest();
+  return crypto.timingSafeEqual(h, PASSWORD_HASH);
+}
+
+// Sessions live in memory: a restart logs everyone out, which is fine for a
+// dashboard and means there is no session file to protect.
+const SESSION_COOKIE = 'sd_session';
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const MAX_SESSIONS = 1000;
+const sessions = new Map(); // token -> expiresAt
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [t, exp] of sessions) if (exp < now) sessions.delete(t);
+}, 60 * 60 * 1000).unref();
+
+function parseCookies(header) {
+  const out = {};
+  for (const part of String(header || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0) out[part.slice(0, i).trim()] = part.slice(i + 1).trim();
+  }
+  return out;
+}
+
+function hasSession(req) {
+  if (!AUTH_ENABLED) return true;
+  const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+  if (!token) return false;
+  const exp = sessions.get(token);
+  if (!exp) return false;
+  if (exp < Date.now()) { sessions.delete(token); return false; }
+  return true;
+}
+
+// HttpOnly: page scripts (and any XSS) can't read it. SameSite=Strict: the
+// browser doesn't send it on requests started by other sites. Secure when
+// served over https (directly or through a TLS-terminating proxy).
+function sessionCookie(req, token, maxAgeSec) {
+  const https = req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https';
+  return `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAgeSec}${https ? '; Secure' : ''}`;
+}
+
+// Login rate limit. Keyed by the socket address, not X-Forwarded-For (any
+// client can set that header). Behind a reverse proxy every client shares
+// the proxy's address, so the per-address limit acts as a global one there.
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_PER_ADDR = 10;
+const LOGIN_MAX_TOTAL = 100;
+const loginFails = new Map(); // address -> { count, first }
+const totalFails = { count: 0, first: 0 };
+
+function failState(entry, now) {
+  if (!entry || now - entry.first > LOGIN_WINDOW_MS) return { count: 0, first: now };
+  return entry;
+}
+
+app.post('/api/login', (req, res) => {
+  if (!AUTH_ENABLED) return res.json({ success: true });
+  const addr = req.socket.remoteAddress || 'unknown';
+  const now = Date.now();
+  const mine = failState(loginFails.get(addr), now);
+  const total = failState(totalFails, now);
+  if (mine.count >= LOGIN_MAX_PER_ADDR || total.count >= LOGIN_MAX_TOTAL) {
+    const wait = Math.ceil((LOGIN_WINDOW_MS - (now - Math.min(mine.first, total.first))) / 1000);
+    res.setHeader('Retry-After', String(Math.max(wait, 1)));
+    return res.status(429).json({ error: 'Too many failed attempts. Try again later.' });
+  }
+
+  const password = req.body && typeof req.body.password === 'string' ? req.body.password : '';
+  if (!passwordMatches(password)) {
+    loginFails.set(addr, { count: mine.count + 1, first: mine.first });
+    Object.assign(totalFails, { count: total.count + 1, first: total.first });
+    return res.status(401).json({ error: 'Wrong password' });
+  }
+
+  loginFails.delete(addr);
+  if (sessions.size >= MAX_SESSIONS) sessions.delete(sessions.keys().next().value); // drop the oldest
+  const token = crypto.randomBytes(32).toString('base64url');
+  sessions.set(token, now + SESSION_TTL_MS);
+  res.setHeader('Set-Cookie', sessionCookie(req, token, SESSION_TTL_MS / 1000));
+  res.json({ success: true });
+});
+
+app.post('/api/logout', (req, res) => {
+  const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+  if (token) sessions.delete(token);
+  res.setHeader('Set-Cookie', sessionCookie(req, '', 0));
+  res.json({ success: true });
+});
+
+// Lets the login page skip itself when a session already exists. Needed
+// because of SameSite=Strict: following a link from another site loads the
+// page without the cookie, so the server sends you to /login, and the login
+// page's own (same-site) request then does carry it.
+app.get('/api/session', (req, res) => {
+  res.json({ auth: AUTH_ENABLED, loggedIn: AUTH_ENABLED && hasSession(req) });
+});
+
+const FRONTEND_DIR = path.join(__dirname, '../frontend/public');
+app.get('/login', (req, res) => {
+  if (!AUTH_ENABLED) return res.redirect(302, '/');
+  res.sendFile(path.join(FRONTEND_DIR, 'login.html'));
+});
+
+// Everything below needs a session when a password is set.
+const PUBLIC_PATHS = new Set([
+  '/login', '/login.js', '/api/login', '/api/logout', '/api/session',
+  '/favicon.ico', '/servedash-icon.svg', '/apple-touch-icon.png', '/icon-512.png',
+]);
+app.use((req, res, next) => {
+  if (!AUTH_ENABLED || PUBLIC_PATHS.has(req.path) || hasSession(req)) return next();
+  if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'Login required' });
+  // Pages and assets: send browsers to the login page. This also keeps a
+  // plain "wget http://127.0.0.1:3000/" healthcheck working (it follows the
+  // redirect and gets 200).
+  if (req.method === 'GET' || req.method === 'HEAD') return res.redirect(302, '/login');
+  res.status(401).json({ error: 'Login required' });
+});
+
+// Read-only: deny by default. Only these POSTs are allowed, so an endpoint
+// added later is blocked until someone decides it is safe here.
+const READ_ONLY_ALLOWED_POSTS = new Set(['/api/login', '/api/logout', '/api/order']);
+app.use((req, res, next) => {
+  if (!READ_ONLY || ['GET', 'HEAD', 'OPTIONS'].includes(req.method) || READ_ONLY_ALLOWED_POSTS.has(req.path)) return next();
+  res.status(403).json({ error: 'Servedash is in read-only mode' });
+});
+
+app.use(express.static(FRONTEND_DIR));
 
 // GET runtime config for the frontend
 app.get('/api/config', (req, res) => {
@@ -308,6 +482,9 @@ app.get('/api/config', (req, res) => {
     version: VERSION,
     refreshInterval: REFRESH_INTERVAL,
     updateCheckInterval: UPDATE_CHECK_INTERVAL,
+    auth: AUTH_ENABLED,
+    readOnly: READ_ONLY,
+    passwordWarning: !AUTH_ENABLED && !HIDE_PASSWORD_WARNING,
   });
 });
 
@@ -874,6 +1051,16 @@ server.on('upgrade', (req, socket, head) => {
     socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
     return socket.destroy();
   }
+  // Express middleware never sees upgrades, so the login and read-only
+  // checks have to be repeated here.
+  if (!hasSession(req)) {
+    socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+    return socket.destroy();
+  }
+  if (READ_ONLY) {   // the terminal is a root shell in the container
+    socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+    return socket.destroy();
+  }
   wss.handleUpgrade(req, socket, head, (ws) => {
     wss.emit('connection', ws, req, match[1]);
   });
@@ -894,7 +1081,14 @@ server.listen(PORT, () => {
   console.log(`  Refresh interval:      ${REFRESH_INTERVAL > 0 ? REFRESH_INTERVAL + 's' : 'off (manual)'}`);
   console.log(`  Update check interval: ${UPDATE_CHECK_INTERVAL > 0 ? UPDATE_CHECK_INTERVAL + 'm' : 'off (manual)'}`);
   console.log(`  Data dir:              ${DATA_DIR}`);
+  console.log(`  Password:              ${AUTH_ENABLED ? 'on' : HIDE_PASSWORD_WARNING ? 'OFF (page warning hidden)' : 'OFF'}`);
+  console.log(`  Read-only:             ${READ_ONLY ? 'on' : 'off'}`);
   console.log(`  ────────────────────────────`);
   console.log(`  Running on http://localhost:${PORT}`);
   console.log('');
+  if (!AUTH_ENABLED) {
+    console.warn('  WARNING: no password is set. Anyone who can reach this port can');
+    console.warn('  control Docker, which means root on this host. Set SERVEDASH_PASSWORD.');
+    console.warn('');
+  }
 });
