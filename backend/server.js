@@ -521,7 +521,7 @@ app.post('/api/containers/:id/update', async (req, res) => {
   }
 
   const risk = classifyRisk(old);
-  if (risk.risky && !req.body.confirm) {
+  if (risk.risky && !(req.body && req.body.confirm)) {   // Express 5: req.body is undefined without a JSON body
     UPDATE_IN_PROGRESS.delete(id);
     return res.status(400).json({ error: 'This update is risky and requires confirmation', ...risk });
   }
@@ -761,7 +761,8 @@ app.post('/api/containers/:id/:action', async (req, res) => {
 });
 
 // Fallback to frontend
-app.get('*', (req, res) => {
+// Express 5 (path-to-regexp v8) needs a named wildcard; a bare '*' throws.
+app.get('/{*splat}', (req, res) => {
   res.sendFile(path.join(__dirname, '../frontend/public/index.html'));
 });
 

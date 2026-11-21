@@ -6,8 +6,8 @@
     "start": "node server.js"
   },
   "dependencies": {
-    "dockerode": "^4.0.2",
-    "express": "^4.22.3",
-    "ws": "^8.18.0"
+    "dockerode": "^5.0.1",
+    "express": "^5.3.0",
+    "ws": "^8.23.0"
   }
 }
