@@ -930,31 +930,179 @@ app.get('/api/info', async (req, res) => {
   }
 });
 
-// GET container logs
+/* ──────────────────────────────────────────────────────────
+   LOGS
+   Docker sends logs in one of two formats. Containers started with
+   a TTY (tty: true / docker run -t) give plain text. All others
+   give "multiplexed" frames: an 8-byte header (stream type + size)
+   before each chunk. Reading a TTY log as frames turns it into
+   garbage, so check Config.Tty first.
+   ────────────────────────────────────────────────────────── */
+
+// Capped: an unbounded tail would load a container's whole log into memory.
+function parseTail(v, def = 200) {
+  return Math.min(Math.max(parseInt(v, 10) || def, 1), 5000);
+}
+
+// Splits a text stream into lines, keeping a partial last line until the
+// next chunk (or end) completes it.
+function lineSplitter(onLine) {
+  let rest = '';
+  return {
+    push(chunk) {
+      const parts = (rest + chunk.toString('utf8')).split('\n');
+      rest = parts.pop();
+      for (const p of parts) onLine(p.replace(/\r$/, ''));
+    },
+    end() { if (rest) onLine(rest.replace(/\r$/, '')); rest = ''; },
+  };
+}
+
+// Whole-buffer version for the non-follow request.
+function parseLogBuffer(buf, tty) {
+  const lines = [];
+  const add = (stream) => lineSplitter((line) => { if (line) lines.push({ stream, line }); });
+  if (tty) {
+    const s = add('stdout'); s.push(buf); s.end();
+    return lines;
+  }
+  const out = add('stdout'), err = add('stderr');
+  let offset = 0;
+  while (offset + 8 <= buf.length) {
+    const type = buf[offset];
+    const size = buf.readUInt32BE(offset + 4);
+    offset += 8;
+    if (offset + size > buf.length) break;
+    (type === 2 ? err : out).push(buf.subarray(offset, offset + size));
+    offset += size;
+  }
+  out.end(); err.end();
+  return lines;
+}
+
+// Feeds a live Docker log stream to onLine(stream, line), demuxing if needed.
+function readLogStream(container, stream, tty, onLine) {
+  const out = lineSplitter((l) => onLine('stdout', l));
+  const err = lineSplitter((l) => onLine('stderr', l));
+  if (tty) stream.on('data', (c) => out.push(c));
+  else container.modem.demuxStream(stream, { write: (c) => out.push(c) }, { write: (c) => err.push(c) });
+  return () => { out.end(); err.end(); };
+}
+
+// GET container logs (last N lines)
 app.get('/api/containers/:id/logs', async (req, res) => {
   try {
     const container = docker.getContainer(req.params.id);
-    // Capped: an unbounded tail would load a container's whole log into memory.
-    const tail = Math.min(Math.max(parseInt(req.query.tail, 10) || 200, 1), 5000);
-    const logs = await container.logs({ stdout: true, stderr: true, tail, timestamps: true });
-
-    const lines = [];
+    const info = await container.inspect();
+    const logs = await container.logs({ stdout: true, stderr: true, tail: parseTail(req.query.tail), timestamps: true });
     const buf = Buffer.isBuffer(logs) ? logs : Buffer.from(logs);
-    let offset = 0;
-    while (offset + 8 <= buf.length) {
-      const streamType = buf[offset];
-      const size = buf.readUInt32BE(offset + 4);
-      offset += 8;
-      if (size === 0) continue;
-      if (offset + size > buf.length) break;
-      const line = buf.slice(offset, offset + size).toString('utf8');
-      lines.push({ stream: streamType === 2 ? 'stderr' : 'stdout', line });
-      offset += size;
-    }
-
-    res.json({ logs: lines });
+    res.json({ logs: parseLogBuffer(buf, info.Config.Tty) });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    res.status(err.statusCode === 404 ? 404 : 500).json({ error: err.message });
+  }
+});
+
+// GET live logs as Server-Sent Events: the last N lines, then every new
+// line until the client goes away or the container stops.
+// - It's a GET, so the cross-site middleware doesn't look at it: check the
+//   origin here (logs can hold secrets).
+// - Each open stream holds a Docker connection, so their number is capped,
+//   and the Docker stream is closed as soon as the browser disconnects.
+// - Lines go out in batches every 200 ms, so a chatty container doesn't
+//   send thousands of tiny events.
+const FOLLOW_MAX = 20;
+let followOpen = 0;
+
+app.get('/api/containers/:id/logs/stream', async (req, res) => {
+  if (!isSameOrigin(req)) return res.status(403).json({ error: 'Cross-site request blocked' });
+  if (followOpen >= FOLLOW_MAX) return res.status(429).json({ error: 'Too many live log streams open' });
+  followOpen++;
+  let closed = false, logStream = null, flushTimer = null, pingTimer = null, finish = null;
+  let batch = [];
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    followOpen--;
+    clearInterval(flushTimer); clearInterval(pingTimer);
+    if (logStream) logStream.destroy();
+  };
+  req.on('close', cleanup);
+  try {
+    const container = docker.getContainer(req.params.id);
+    const info = await container.inspect();
+    logStream = await container.logs({ follow: true, stdout: true, stderr: true, timestamps: true, tail: parseTail(req.query.tail) });
+    if (closed) return logStream.destroy();
+
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      'X-Accel-Buffering': 'no',   // nginx: don't buffer the stream
+    });
+    const flush = () => {
+      if (!batch.length || closed) return;
+      res.write(`data: ${JSON.stringify(batch)}\n\n`);
+      batch = [];
+    };
+    finish = readLogStream(container, logStream, info.Config.Tty, (stream, line) => { if (line) batch.push({ stream, line }); });
+    flushTimer = setInterval(flush, 200);
+    pingTimer = setInterval(() => { if (!closed) res.write(': ping\n\n'); }, 20000);
+    logStream.on('end', () => {
+      finish(); flush();
+      if (!closed) res.end('event: end\ndata: {}\n\n');
+      cleanup();
+    });
+    logStream.on('error', () => { if (!closed) res.end(); cleanup(); });
+  } catch (err) {
+    cleanup();
+    if (!res.headersSent) res.status(err.statusCode === 404 ? 404 : 500).json({ error: err.message });
+    else res.end();
+  }
+});
+
+// The whole log as a stream that ends when Docker has sent everything.
+// dockerode's logs() only streams with follow: true, and follow never ends
+// on a quiet container: even with until=now, Docker waits for a line newer
+// than "until" before it closes, so a download from a container that prints
+// nothing more would hang forever. A plain (non-follow) request ends as soon
+// as the existing log is sent; ask the modem for it as a stream so a big log
+// still never sits in memory.
+function logStreamOnce(container, id) {
+  return new Promise((resolve, reject) => {
+    container.modem.dial({
+      path: `/containers/${encodeURIComponent(id)}/logs?`,
+      method: 'GET',
+      isStream: true,
+      statusCodes: { 200: true, 404: 'no such container', 500: 'server error' },
+      options: { stdout: true, stderr: true, timestamps: true },
+    }, (err, stream) => (err ? reject(err) : resolve(stream)));
+  });
+}
+
+// GET the whole log as a file, streamed.
+app.get('/api/containers/:id/logs/download', async (req, res) => {
+  if (!isSameOrigin(req)) return res.status(403).json({ error: 'Cross-site request blocked' });
+  try {
+    const container = docker.getContainer(req.params.id);
+    const info = await container.inspect();
+    // Container names are [a-zA-Z0-9_.-] already; clean anyway, it goes in a header.
+    const name = info.Name.replace(/^\//, '').replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 100) || 'container';
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+    const stream = await logStreamOnce(container, info.Id);
+    res.writeHead(200, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${name}-${stamp}.log"`,
+      'Cache-Control': 'no-store',
+    });
+    req.on('close', () => stream.destroy());
+    if (info.Config.Tty) stream.pipe(res);
+    else {
+      container.modem.demuxStream(stream, res, res);
+      stream.on('end', () => res.end());
+    }
+    stream.on('error', () => res.end());
+  } catch (err) {
+    if (!res.headersSent) res.status(err.statusCode === 404 ? 404 : 500).json({ error: err.message });
+    else res.end();
   }
 });
 

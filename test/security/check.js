@@ -25,6 +25,7 @@ const OTHER_SITE_PORT = 3999; // a different origin, standing in for "some other
 const C_BREAKOUT = 'sd-sec-breakout';
 const C_JSURL = 'sd-sec-jsurl';
 const C_PROJECT = 'sd-sec-project';
+const C_LOGS = 'sd-sec-logs';   // prints markup into its own log
 // Compose project label that tries to inject markup into the group header
 const PROJECT_PAYLOAD = 'sdx"><img src=x onerror="window.__sd_marker=3">';
 
@@ -49,7 +50,7 @@ function docker(...args) {
 }
 
 function cleanup() {
-  for (const n of [C_BREAKOUT, C_JSURL, C_PROJECT]) {
+  for (const n of [C_BREAKOUT, C_JSURL, C_PROJECT, C_LOGS]) {
     try { execFileSync('docker', ['rm', '-f', n], { stdio: 'ignore' }); } catch { /* not there */ }
   }
 }
@@ -100,6 +101,8 @@ const OTHER_SITE_PAGE = `<!doctype html><script>
     '--label', `com.docker.compose.service=${PROJECT_PAYLOAD}`,
     '--label', `com.docker.compose.depends_on=${PROJECT_PAYLOAD}:service_started:false`,
     'alpine', 'sleep', '600');
+  docker('run', '-d', '--name', C_LOGS, 'alpine', 'sh', '-c',
+    `while true; do echo '<img src=x onerror="window.__sd_marker=4">'; sleep 1; done`);
 
   const otherSite = http.createServer((req, res) => {
     res.setHeader('Content-Type', 'text/html');
@@ -132,6 +135,13 @@ const OTHER_SITE_PAGE = `<!doctype html><script>
       method: 'POST', headers: { 'Sec-Fetch-Site': 'cross-site' },
     });
     check('POST with Sec-Fetch-Site: cross-site is rejected', postSite.status === 403, `status ${postSite.status}`);
+
+    // Live logs and download are GETs, so they check the origin themselves
+    for (const [what, path] of [['live log stream', 'logs/stream'], ['log download', 'logs/download']]) {
+      const rr = await fetch(`${BASE}/api/containers/${C_LOGS}/${path}`, { headers: { 'Sec-Fetch-Site': 'cross-site' } });
+      check(`${what} from another site is rejected`, rr.status === 403, `status ${rr.status}`);
+      if (rr.body) await rr.body.cancel().catch(() => {});
+    }
 
     check('WebSocket with a foreign Origin is rejected',
       (await wsFromOrigin('https://other.example', C_BREAKOUT)) === 'rejected');
@@ -202,6 +212,27 @@ const OTHER_SITE_PAGE = `<!doctype html><script>
     // The map is drawn with DOM calls only; keep it that way.
     const topoSrc = fs.readFileSync(require('path').join(__dirname, '../../frontend/public/topo.js'), 'utf8');
     check('topo.js never parses strings as HTML', !/\.(innerHTML|outerHTML)\s*=|insertAdjacentHTML|document\.write/.test(topoSrc));
+
+    // Log lines are a container's own output: they must stay text, in the
+    // normal view and while following.
+    const lp = await browser.newPage();
+    lp.on('pageerror', (e) => cspErrors.push(`logs page: ${e.message}`));
+    await lp.addInitScript(() => { localStorage.setItem('sd-view', 'grid'); localStorage.setItem('sd-log-follow', '0'); });
+    await lp.goto(BASE, { waitUntil: 'networkidle' });
+    await lp.waitForSelector(`.card[data-name="${C_LOGS}"]`, { timeout: 10000 });
+    await lp.click(`.card[data-name="${C_LOGS}"] .ca.logs`);
+    await lp.waitForSelector('#logBody .log-line', { timeout: 10000 });
+    await lp.click('#followBtn');
+    await lp.waitForTimeout(2500);
+    const lg = await lp.evaluate(() => ({
+      lines: document.querySelectorAll('#logBody .log-line').length,
+      text: (document.querySelector('#logBody .log-txt') || {}).textContent,
+      imgs: document.querySelectorAll('#logBody img').length,
+      marker: window.__sd_marker,
+    }));
+    check('log lines with markup show as text (tail and follow)',
+      lg.lines > 1 && /<img/.test(lg.text || '') && lg.imgs === 0 && lg.marker === undefined, JSON.stringify(lg));
+    await lp.close();
 
     // CSP as a second line of defense: an inline handler added at runtime must
     // not run. Done in a separate page, because the browser logs the blocked

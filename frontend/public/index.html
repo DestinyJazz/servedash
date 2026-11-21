@@ -308,6 +308,19 @@ body.map-view .sort-btns,body.map-view #groupBtn{display:none}
 @media (max-width:700px){.topo{height:calc(100vh - 200px)}.topo-panel{left:10px;width:auto}}
 @media (prefers-reduced-motion:reduce){.topo,.topo *{animation:none!important;transition:none!important}}
 
+/* LOG VIEWER: follow + download */
+.log-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:7px;border:1px solid var(--border);
+  background:var(--surface2);color:var(--text2);font-size:.7rem;font-weight:500;text-decoration:none;cursor:pointer}
+.log-btn:hover{color:var(--text);border-color:var(--border2)}
+.follow-dot{width:7px;height:7px;border-radius:50%;background:var(--text3)}
+.log-btn.on{color:var(--green);border-color:var(--green)}
+.log-btn.on .follow-dot{background:var(--green);animation:blink 1.2s infinite}
+.log-filter-bar{display:flex;align-items:center;gap:10px}
+.log-filter-bar .log-filter{flex:1;min-width:0}
+.log-status{flex-shrink:0;font-family:var(--mono);font-size:.66rem;color:var(--text3);white-space:nowrap}
+.log-status.err{color:var(--red)}
+.log-status.live{color:var(--green)}
+
 /* COMPOSE GROUPS */
 .group+.group{margin-top:18px}
 .group-head{display:flex;align-items:center;gap:8px;width:100%;padding:4px 2px 8px;margin-bottom:10px;
@@ -706,7 +719,15 @@ body.map-view .sort-btns,body.map-view #groupBtn{display:none}
           <option value="200" selected>200 lines</option>
           <option value="500">500 lines</option>
           <option value="1000">1000 lines</option>
+          <option value="5000">5000 lines</option>
         </select>
+        <button class="log-btn" id="followBtn" title="Show new lines as they come in">
+          <span class="follow-dot"></span>Follow
+        </button>
+        <a class="log-btn" id="downloadLogs" href="#" title="Download the full log">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Download
+        </a>
         <button class="refresh-btn" id="reloadLogs" style="padding:5px 10px;font-size:.7rem">
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
           Reload
@@ -716,6 +737,7 @@ body.map-view .sort-btns,body.map-view #groupBtn{display:none}
     </div>
     <div class="log-filter-bar">
       <input class="log-filter" id="logFilter" placeholder="Filter log lines…"/>
+      <span class="log-status" id="logStatus"></span>
     </div>
     <div class="log-body" id="logBody"></div>
   </div>

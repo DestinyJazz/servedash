@@ -788,48 +788,148 @@ async function act(id, action, name) {
 function parseTS(ts) {
   try { return new Date(ts.split(' ')[0]).toLocaleTimeString(); } catch { return ts.slice(0,19); }
 }
+// Follow mode keeps at most this many lines on screen, dropping the oldest,
+// so a chatty container can't make the tab use more and more memory.
+const LOG_MAX_LINES = 5000;
+let logFollow = localStorage.getItem('sd-log-follow') === '1';
+let logSource = null;   // EventSource while following
+
 async function openLogs(id, name) {
+  stopFollow();
   logId = id;
   document.getElementById('mName').textContent = name;
   document.getElementById('mId').textContent   = id.slice(0,12);
   document.getElementById('overlay').classList.add('open');
   document.getElementById('logFilter').value = '';
+  document.getElementById('downloadLogs').href = `/api/containers/${encodeURIComponent(id)}/logs/download`;
   await fetchLogs();
 }
+function closeLogs() {
+  stopFollow();
+  document.getElementById('overlay').classList.remove('open');
+}
+
+function setLogStatus(text, cls = '') {
+  const el = document.getElementById('logStatus');
+  el.textContent = text;
+  el.className = `log-status ${cls}`;
+}
+function logMessage(text, isErr) {
+  const d = document.createElement('div');
+  d.className = 'log-empty';
+  if (isErr) d.style.color = 'var(--red)';
+  d.textContent = text;
+  document.getElementById('logBody').replaceChildren(d);
+}
+
+// Loads the last N lines. In follow mode the live stream does that itself
+// (last N lines, then new ones), so there's no gap and no duplicates.
 async function fetchLogs() {
-  const body = document.getElementById('logBody');
-  const tail = document.getElementById('tailSel').value;
-  body.innerHTML = '<div class="log-empty">Loading…</div>';
+  stopFollow();
+  allLines = [];
+  if (logFollow) return startFollow();
+  logMessage('Loading…');
+  setLogStatus('');
   try {
-    const d = await get(`/api/containers/${logId}/logs?tail=${tail}`);
+    const d = await get(`/api/containers/${logId}/logs?tail=${document.getElementById('tailSel').value}`);
     allLines = d.logs || [];
-    renderLogs('');
+    renderLogs(document.getElementById('logFilter').value);
   } catch {
-    body.innerHTML = `<div class="log-empty" style="color:var(--red)">Error loading logs.</div>`;
+    logMessage('Error loading logs.', true);
   }
+}
+
+// One log line as DOM nodes (text only: logs are untrusted output).
+function logLineEl({ stream, line }, f) {
+  const sp = line.indexOf(' ');
+  const row = document.createElement('div');
+  row.className = 'log-line' + (f ? ' log-hl' : '');
+  const ts = document.createElement('span');
+  ts.className = 'log-ts';
+  ts.textContent = parseTS(sp > 0 ? line.slice(0, sp) : '');
+  const txt = document.createElement('span');
+  txt.className = 'log-txt' + (stream === 'stderr' ? ' err' : '');
+  txt.textContent = sp > 0 ? line.slice(sp + 1) : line;
+  row.append(ts, txt);
+  return row;
 }
 function renderLogs(ft) {
   const body = document.getElementById('logBody');
   const f = ft.toLowerCase();
   const lines = f ? allLines.filter(l => l.line.toLowerCase().includes(f)) : allLines;
-  if (!lines.length) { body.innerHTML = '<div class="log-empty">No log entries found.</div>'; return; }
-  body.innerHTML = lines.map(({stream, line}) => {
-    const parts = line.split(' ');
-    const ts   = parseTS(parts[0] || '');
-    const text = esc(parts.slice(1).join(' '));
-    const hl   = f && line.toLowerCase().includes(f) ? 'log-hl' : '';
-    return `<div class="log-line ${hl}"><span class="log-ts">${esc(ts)}</span><span class="log-txt ${stream==='stderr'?'err':''}">${text}</span></div>`;
-  }).join('');
+  if (!lines.length) { logMessage(logSource ? 'Waiting for log lines…' : 'No log entries found.'); return; }
+  const frag = document.createDocumentFragment();
+  lines.forEach(l => frag.appendChild(logLineEl(l, f)));
+  body.replaceChildren(frag);
   body.scrollTop = body.scrollHeight;
 }
+
+// New lines from the live stream: append the ones that pass the filter,
+// trim the oldest, and only scroll if the user was already at the bottom
+// (so scrolling up to read something isn't interrupted).
+function appendLogLines(batch) {
+  const body = document.getElementById('logBody');
+  const f = document.getElementById('logFilter').value.toLowerCase();
+  const atBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+  if (!allLines.length) body.replaceChildren();
+  allLines.push(...batch);
+  const drop = allLines.length - LOG_MAX_LINES;
+  if (drop > 0) allLines.splice(0, drop);
+  const frag = document.createDocumentFragment();
+  for (const l of batch) if (!f || l.line.toLowerCase().includes(f)) frag.appendChild(logLineEl(l, f));
+  body.appendChild(frag);
+  while (body.querySelectorAll('.log-line').length > LOG_MAX_LINES) body.firstChild.remove();
+  if (body.querySelector('.log-empty') && body.querySelector('.log-line')) body.querySelector('.log-empty').remove();
+  if (atBottom) body.scrollTop = body.scrollHeight;
+}
+
+function startFollow() {
+  stopFollow();
+  logMessage('Connecting…');
+  setLogStatus('connecting…');
+  const src = new EventSource(`/api/containers/${encodeURIComponent(logId)}/logs/stream?tail=${document.getElementById('tailSel').value}`);
+  logSource = src;
+  let gotData = false;
+  src.onopen = () => { setLogStatus('● live', 'live'); if (!allLines.length) logMessage('Waiting for log lines…'); };
+  src.onmessage = (e) => {
+    gotData = true;
+    let batch;
+    try { batch = JSON.parse(e.data); } catch { return; }
+    if (Array.isArray(batch) && batch.length) appendLogLines(batch);
+  };
+  src.addEventListener('end', () => {
+    stopFollow();
+    setLogStatus('container stopped, no more lines');
+  });
+  // EventSource reconnects by itself, which would replay the last N lines.
+  // Stop instead and say so; Reload or Follow starts again.
+  src.onerror = () => {
+    if (logSource !== src) return;
+    stopFollow();
+    setLogStatus(gotData ? 'disconnected' : 'could not follow this log', 'err');
+    if (!allLines.length) logMessage('Could not open the live log.', true);
+  };
+}
+function stopFollow() {
+  if (logSource) { logSource.close(); logSource = null; }
+}
+function setFollow(on) {
+  logFollow = on;
+  localStorage.setItem('sd-log-follow', on ? '1' : '0');
+  document.getElementById('followBtn').classList.toggle('on', on);
+  if (logId && document.getElementById('overlay').classList.contains('open')) fetchLogs();
+}
+document.getElementById('followBtn').classList.toggle('on', logFollow);
+document.getElementById('followBtn').addEventListener('click', () => setFollow(!logFollow));
+
 document.getElementById('logFilter').addEventListener('input', e => renderLogs(e.target.value));
 document.getElementById('tailSel').addEventListener('change', fetchLogs);
 document.getElementById('reloadLogs').addEventListener('click', fetchLogs);
-document.getElementById('closeModal').addEventListener('click', () => document.getElementById('overlay').classList.remove('open'));
-document.getElementById('overlay').addEventListener('click', e => { if (e.target === document.getElementById('overlay')) document.getElementById('overlay').classList.remove('open'); });
+document.getElementById('closeModal').addEventListener('click', closeLogs);
+document.getElementById('overlay').addEventListener('click', e => { if (e.target === document.getElementById('overlay')) closeLogs(); });
 document.addEventListener('keydown', e => {
   if (e.key !== 'Escape') return;
-  document.getElementById('overlay').classList.remove('open');
+  closeLogs();
   if (document.getElementById('termOverlay').classList.contains('open')) closeTerminal();
   closeUpdateModal();
 });

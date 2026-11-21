@@ -130,6 +130,10 @@ function ws(base, container, cookie) {
     check('POST without a session is 401 (curl-style, no Origin)', r.status === 401, `status ${r.status}`);
     check('...and nothing restarted', startedAt(C_TARGET) === before);
     check('terminal WebSocket without a session is rejected', (await ws(A, C_TARGET)) !== 'data');
+    r = await fetch(`${A}/api/containers/${C_TARGET}/logs/stream`);
+    check('live log stream without a session is 401', r.status === 401, `status ${r.status}`);
+    r = await fetch(`${A}/api/containers/${C_TARGET}/logs/download`, { redirect: 'manual' });
+    check('log download without a session is 401', r.status === 401, `status ${r.status}`);
 
     // DNS rebinding: the attacker's page reaches this port under the
     // attacker's host name, so the browser sends no session cookie.
@@ -200,6 +204,10 @@ function ws(base, container, cookie) {
     check('read-only: terminal WebSocket is rejected', (await ws(R, C_TARGET, ro.cookie)) !== 'data');
     r = await fetch(`${R}/api/order`, { method: 'POST', headers: { ...rc, 'Content-Type': 'application/json' }, body: '{"order":[]}' });
     check('read-only: saving the card order still works', r.status === 200, `status ${r.status}`);
+    const ac = new AbortController();
+    r = await fetch(`${R}/api/containers/${C_TARGET}/logs/stream?tail=1`, { headers: rc, signal: ac.signal });
+    check('read-only: live logs still work (reading only)', r.status === 200 && /event-stream/.test(r.headers.get('content-type') || ''), `status ${r.status}`);
+    ac.abort();
 
     const rp = await browser.newPage();
     await rp.goto(`${R}/login`, { waitUntil: 'networkidle' });
