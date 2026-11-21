@@ -30,6 +30,8 @@
   --yellow:    #f59e0b;
   --yellow-bg: rgba(245,158,11,.1);
   --orange:    #f97316;
+  --purple:    #a855f7;
+  --purple-bg: rgba(168,85,247,.14);
   --r:         10px;
   --sans:      'Inter', sans-serif;
   --mono:      'JetBrains Mono', monospace;
@@ -148,6 +150,7 @@ button{cursor:pointer;border:none;background:none;font-family:inherit;color:inhe
 .f-dd-dot.exited{background:var(--red)}
 .f-dd-dot.paused{background:var(--yellow)}
 .f-dd-dot.unhealthy{background:var(--orange)}
+.f-dd-dot.restarting{background:var(--purple)}
 .f-dd-menu{
   position:absolute;top:calc(100% + 4px);left:0;z-index:50;min-width:170px;
   background:var(--surface);border:1px solid var(--border2);border-radius:8px;
@@ -182,6 +185,7 @@ button{cursor:pointer;border:none;background:none;font-family:inherit;color:inhe
 .gs-bad{color:var(--red)}
 .gs-warn{color:var(--orange)}
 .gs-pause{color:var(--yellow)}
+.gs-restart{color:var(--purple)}
 
 /* servedash.hide, when "N hidden" is switched on */
 /* filter, not opacity: the "up" entrance animation (fill-mode both) pins opacity at 1 */
@@ -211,6 +215,8 @@ button{cursor:pointer;border:none;background:none;font-family:inherit;color:inhe
 .card.exited {border-top:2px solid var(--red)}
 .card.paused {border-top:2px solid var(--yellow)}
 .card.unhealthy{border-top:2px solid var(--orange)}
+.card.restarting{border-top:2px solid var(--purple)}
+.card.dead{border-top:2px solid var(--text3)}
 
 .ch{display:flex;align-items:center;gap:11px;padding:14px 14px 11px}
 .avatar{
@@ -234,6 +240,14 @@ button{cursor:pointer;border:none;background:none;font-family:inherit;color:inhe
 .sdot{width:5px;height:5px;border-radius:50%;background:currentColor}
 .sbadge.running .sdot{animation:blink 2s infinite}
 .sbadge.unhealthy .sdot{animation:blink 1s infinite}
+.sbadge.restarting{background:rgba(168,85,247,.18);color:var(--purple)}
+.sbadge.restarting .sdot{animation:blink .6s infinite}
+.sbadge.dead{background:rgba(128,128,128,.16);color:var(--text2)}
+/* restart count from the restart policy, e.g. "↻ 12" */
+.rbadge{flex-shrink:0;padding:2px 6px;border-radius:5px;background:var(--purple-bg);color:var(--purple);
+  font-family:var(--mono);font-size:.64rem;font-weight:600;white-space:nowrap;cursor:default}
+.rbadge[hidden]{display:none}
+.list-status{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .ubadge{
   display:inline-flex;align-items:center;gap:4px;margin-left:6px;padding:4px 9px;border-radius:6px;
   font-size:.66rem;font-weight:700;font-family:var(--mono);flex-shrink:0;border:none;
@@ -333,6 +347,8 @@ button{cursor:pointer;border:none;background:none;font-family:inherit;color:inhe
 .list-row.exited {border-left:2px solid var(--red)}
 .list-row.paused {border-left:2px solid var(--yellow)}
 .list-row.unhealthy{border-left:2px solid var(--orange)}
+.list-row.restarting{border-left:2px solid var(--purple)}
+.list-row.dead{border-left:2px solid var(--text3)}
 .list-name{display:flex;align-items:center;gap:8px}
 .list-avatar{
   width:28px;height:28px;border-radius:6px;flex-shrink:0;
@@ -488,6 +504,7 @@ button{cursor:pointer;border:none;background:none;font-family:inherit;color:inhe
       <div class="f-dd-item on" data-f="all"><span class="f-dd-dot all"></span>All<span class="f-count" id="cAll">0</span></div>
       <div class="f-dd-item" data-f="running"><span class="f-dd-dot running"></span>Running<span class="f-count" id="cRun">0</span></div>
       <div class="f-dd-item" data-f="exited"><span class="f-dd-dot exited"></span>Stopped<span class="f-count" id="cStop">0</span></div>
+      <div class="f-dd-item" data-f="restarting"><span class="f-dd-dot restarting"></span>Restarting<span class="f-count" id="cRestart">0</span></div>
       <div class="f-dd-item" data-f="paused"><span class="f-dd-dot paused"></span>Paused<span class="f-count" id="cPause">0</span></div>
       <div class="f-dd-item" data-f="unhealthy"><span class="f-dd-dot unhealthy"></span>Unhealthy<span class="f-count" id="cUnhealthy">0</span></div>
     </div>

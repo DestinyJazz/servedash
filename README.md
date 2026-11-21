@@ -22,7 +22,7 @@ It finds all your containers, shows CPU and RAM usage, lets you read the logs, a
 - Click to open any service. If it has more than one port, you pick one from a menu
 ![Servedash](assets/port.png)
 - Status filter (Running, Stopped, Paused, Unhealthy) with live counts
-- Detects unhealthy containers (running but failing their healthcheck)
+- Detects unhealthy containers (running but failing their healthcheck) and crash loops: a container Docker keeps restarting shows as Restarting, with how many times it has been restarted
 - Drag cards to reorder, or sort by name, uptime, or available updates
 - Image update detection: flags containers when a newer image is available (Docker Hub, GHCR, lscr.io) and can pull and recreate them in one click (see [Image updates](#image-updates))
 ![Servedash](assets/update.png)
@@ -184,7 +184,7 @@ Since 1.3.3, Servedash only accepts actions and terminal connections from its ow
 - 点击直接打开服务，有多个 port 时会显示选择菜单
 ![Servedash](assets/port.png)
 - 状态筛选（Running、Stopped、Paused、Unhealthy），带实时计数
-- 检测不健康容器（在运行但健康检查失败）
+- 检测不健康容器（在运行但健康检查失败）和崩溃循环：被 Docker 不断重启的容器显示为 Restarting，并显示被重启了几次
 - 拖拽卡片排序，或按名称、运行时间、有无更新排序
 - 镜像更新检测：有新版镜像时在卡片上标记（Docker Hub、GHCR、lscr.io），支持一键 pull + 重建（见「镜像更新」）
 ![Servedash](assets/update.png)

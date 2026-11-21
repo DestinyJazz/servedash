@@ -159,8 +159,17 @@ function patchContainers() {
         badge.className = `sbadge ${sc}`;
         badge.innerHTML = `<div class="sdot"></div>${sLabel(c)}`;
         // keep the card/row accent border in sync
-        el.classList.remove('running','exited','paused','unhealthy');
+        badge.title = sTitle(c);
+        el.classList.remove('running','exited','paused','unhealthy','restarting','dead');
         el.classList.add(sc);
+      }
+      // restart count keeps climbing while a container crash-loops
+      const rb = el.querySelector('[data-field="restarts"]');
+      if (rb) {
+        const n = c.restartCount || 0;
+        rb.hidden = !n;
+        rb.textContent = `↻ ${n}`;
+        rb.title = restartTitle(n);
       }
       // CPU / memory values + bars
       if (c.stats) {
@@ -216,15 +225,41 @@ async function loadAll(isAuto = false) {
 /* HELPERS */
 // Status helpers take the container so an unhealthy running container
 // can be shown as "Unhealthy" rather than plain "Running".
+// restarting: Docker is about to restart it (a crash loop spends most of its
+// time here). dead: Docker failed to stop or remove it; it can't be started.
 function sClass(c) {
+  if (c.status === 'restarting') return 'restarting';
+  if (c.status === 'dead') return 'dead';
   if (c.status === 'running' && c.health === 'unhealthy') return 'unhealthy';
   return c.status === 'running' ? 'running' : c.status === 'paused' ? 'paused' : 'exited';
 }
 function sLabel(c) {
+  if (c.status === 'restarting') return 'Restarting';
+  if (c.status === 'dead') return 'Dead';
   if (c.status === 'running' && c.health === 'unhealthy') return 'Unhealthy';
   return c.status === 'running' ? 'Running' : c.status === 'paused' ? 'Paused' : c.status === 'created' ? 'Created' : 'Stopped';
 }
 function init(name) { return name.slice(0,2).toUpperCase(); }
+// Tooltip for the status badge: why a stopped container stopped.
+function sTitle(c) {
+  if (c.status === 'restarting') return 'Exited and waiting for Docker to restart it';
+  if (c.status === 'dead') return "Docker couldn't stop or remove this container. Remove it from the host.";
+  if (c.status === 'exited' && c.exitCode != null) {
+    return `Exited with code ${c.exitCode}${c.oomKilled ? ' (killed: out of memory)' : ''}`;
+  }
+  return '';
+}
+
+// "↻ 12": restarts by the restart policy since the container was last
+// started by hand. Always rendered (hidden at 0) so auto-refresh can patch it.
+function restartBadge(c) {
+  const n = c.restartCount || 0;
+  return `<span class="rbadge" data-field="restarts"${n ? '' : ' hidden'} title="${esc(restartTitle(n))}">↻ ${n}</span>`;
+}
+function restartTitle(n) {
+  return `Restarted automatically ${n} time${n === 1 ? '' : 's'} by its restart policy since it was last started by hand`;
+}
+
 function barCls(v) { return v >= 90 ? 'hot' : v >= 80 ? 'warn' : ''; }
 
 // Build the Actions dropdown for a container, listing only actions valid
@@ -241,7 +276,9 @@ function actionsMenu(c) {
     stop:    '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="3" width="18" height="18" rx="2"/></svg>',
   };
   let actions;
-  if (c.status === 'paused') actions = ['unpause', 'stop'];
+  if (c.status === 'dead') return '';   // Docker can't start a dead container
+  if (c.status === 'restarting') actions = ['stop'];   // breaks a restart loop; start would fail
+  else if (c.status === 'paused') actions = ['unpause', 'stop'];
   else if (c.status === 'running') actions = ['restart', 'pause', 'stop'];
   else actions = ['start'];
 
@@ -334,7 +371,8 @@ function matchesFilter(c) {
   switch (filter) {
     case 'all': return true;
     case 'running': return c.status === 'running';
-    case 'exited': return c.status !== 'running' && c.status !== 'paused';
+    case 'exited': return !['running', 'paused', 'restarting'].includes(c.status);
+    case 'restarting': return c.status === 'restarting';
     case 'paused': return c.status === 'paused';
     case 'unhealthy': return c.status === 'running' && c.health === 'unhealthy';
     default: return true;
@@ -389,16 +427,18 @@ function ordered(items) {
 function updateCounts() {
   const all = containers.length;
   const run = containers.filter(c=>c.status==='running').length;
-  const stop = containers.filter(c=>c.status!=='running' && c.status!=='paused').length;
+  const stop = containers.filter(c=>!['running','paused','restarting'].includes(c.status)).length;
+  const restart = containers.filter(c=>c.status==='restarting').length;
   const pause = containers.filter(c=>c.status==='paused').length;
   const unhealthy = containers.filter(c=>c.status==='running' && c.health==='unhealthy').length;
   document.getElementById('cAll').textContent = all;
   document.getElementById('cRun').textContent = run;
   document.getElementById('cStop').textContent = stop;
   document.getElementById('cPause').textContent = pause;
+  document.getElementById('cRestart').textContent = restart;
   document.getElementById('cUnhealthy').textContent = unhealthy;
   // the active filter's count shown on the dropdown button
-  const map = { all, running:run, exited:stop, paused:pause, unhealthy };
+  const map = { all, running:run, exited:stop, restarting:restart, paused:pause, unhealthy };
   document.getElementById('fCount').textContent = map[filter] != null ? map[filter] : all;
   updateHiddenBtn();
 }
@@ -459,10 +499,12 @@ function groupSummary(key) {
   const members = containers.filter(c => groupKey(c) === key && (showHidden || !c.hidden));
   const n = (f) => members.filter(f).length;
   const run = n(c => c.status === 'running');
-  const down = n(c => c.status !== 'running' && c.status !== 'paused');
+  const down = n(c => !['running', 'paused', 'restarting'].includes(c.status));
+  const looping = n(c => c.status === 'restarting');
   const sick = n(c => sClass(c) === 'unhealthy');
   const paused = n(c => c.status === 'paused');
   return `<span>${members.length}</span><span>${run} running</span>`
+    + (looping ? `<span class="gs-restart">${looping} restarting</span>` : '')
     + (down ? `<span class="gs-bad">${down} stopped</span>` : '')
     + (sick ? `<span class="gs-warn">${sick} unhealthy</span>` : '')
     + (paused ? `<span class="gs-pause">${paused} paused</span>` : '');
@@ -555,7 +597,8 @@ function renderGrid(items) {
           <div class="cname" title="${esc(c.name)}">${esc(c.name)}${hidTag(c)}</div>
           <div class="cimage" title="${esc(c.image)}">${esc(c.image)}</div>
         </div>
-        <div class="sbadge ${sc}" data-field="badge"><div class="sdot"></div>${sLabel(c)}</div>
+        ${restartBadge(c)}
+        <div class="sbadge ${sc}" data-field="badge" title="${esc(sTitle(c))}"><div class="sdot"></div>${sLabel(c)}</div>
         ${updateBadge(c)}
       </div>
       ${hs ? `<div class="cstats">
@@ -621,7 +664,7 @@ function renderList(items, withHeader = true) {
           <div class="list-cname" title="${esc(c.name)}">${esc(c.name)}</div>${hidTag(c)}
         </div>
         <div class="list-image" title="${esc(c.image)}">${esc(c.image)}</div>
-        <div><div class="sbadge ${sc}" data-field="badge"><div class="sdot"></div>${sLabel(c)}</div>${updateBadge(c, true)}</div>
+        <div class="list-status"><div class="sbadge ${sc}" data-field="badge" title="${esc(sTitle(c))}"><div class="sdot"></div>${sLabel(c)}</div>${restartBadge(c)}${updateBadge(c, true)}</div>
         <div class="list-stat" data-field="cpu-val">${cpu}</div>
         <div class="list-stat" data-field="mem-val">${mem}</div>
         <div class="list-actions">
@@ -649,7 +692,7 @@ function toggleFilterMenu(e) {
 document.addEventListener('click', () => {
   document.getElementById('filterMenu').classList.remove('open');
 });
-const fLabels = { all:'All', running:'Running', exited:'Stopped', paused:'Paused', unhealthy:'Unhealthy' };
+const fLabels = { all:'All', running:'Running', exited:'Stopped', restarting:'Restarting', paused:'Paused', unhealthy:'Unhealthy' };
 document.querySelectorAll('.f-dd-item').forEach(item => {
   item.addEventListener('click', (e) => {
     e.stopPropagation();

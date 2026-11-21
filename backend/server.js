@@ -806,6 +806,11 @@ app.get('/api/containers', async (req, res) => {
       const labels = c.Labels || {};
       const ports = dedupePorts(c.Ports);
 
+      // listContainers has no restart count or exit details, so inspect each
+      // container too. A local inspect is cheap next to the stats call below,
+      // and it runs in parallel with it.
+      const inspected = docker.getContainer(c.Id).inspect().catch(() => null);
+
       // Custom URL from label, in priority order:
       // servedash.url (preferred) > dashboard.url (legacy) > homepage.href (Homepage compat)
       // Labels are untrusted: an image's Dockerfile LABEL is inherited by the
@@ -854,6 +859,9 @@ app.get('/api/containers', async (req, res) => {
       else if (/\(unhealthy\)/i.test(st)) health = 'unhealthy';
       else if (/\(health: starting\)/i.test(st)) health = 'starting';
 
+      const info = await inspected;
+      const state = (info && info.State) || {};
+
       return {
         id: c.Id.substring(0, 12),
         fullId: c.Id,
@@ -876,6 +884,11 @@ app.get('/api/containers', async (req, res) => {
         // An image can set it too (a miner hiding itself), so the UI still
         // counts hidden containers in the status totals and shows "N hidden".
         hidden: /^(1|true|yes|on)$/i.test(labels['servedash.hide'] || ''),
+        // Times the restart policy has restarted it since it was last started
+        // by hand. A crash loop shows up here even between restarts.
+        restartCount: (info && info.RestartCount) || 0,
+        exitCode: typeof state.ExitCode === 'number' ? state.ExitCode : null,
+        oomKilled: !!state.OOMKilled,
       };
     }));
 
