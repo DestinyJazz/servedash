@@ -28,7 +28,8 @@ It finds all your containers, shows CPU and RAM usage, lets you read the logs, a
 ![Servedash](assets/update.png)
 - Built-in web terminal to open a shell inside any running container, no SSH needed
 ![Servedash](assets/terminal.png)
-- Grid and list view
+- Grid and list view, optionally grouped by compose project (see [Groups and hidden containers](#groups-and-hidden-containers))
+- Optional password and read-only mode (see [Password and read-only mode](#password-and-read-only-mode))
 - Dark / light mode
 
 ## Getting Started
@@ -63,6 +64,19 @@ labels:
 Servedash also reads `homepage.href` if you already use it, so existing Homepage labels work without changes. The older `dashboard.url` label is still supported too.
 
 The value has to be a full `http://` or `https://` URL. Anything else is ignored and Servedash falls back to the published port.
+
+## Groups and hidden containers
+
+Click the stack icon next to the grid and list buttons to group containers by compose project. Each group shows how many containers it has and how many are running, stopped or unhealthy, and you can fold it away. Containers that weren't started by compose go in a "Standalone" group at the end. Drag to reorder works inside a group.
+
+To keep a container off the dashboard (a database or worker you never open, for example), add a label:
+
+```yaml
+labels:
+  - "servedash.hide=true"
+```
+
+Hidden containers still count in the Running / Stopped / Unhealthy totals, and a "2 hidden" button appears in the toolbar. Click it to show them. The button turns yellow if a hidden container is stopped or unhealthy, so a problem can't hide. This matters because an image can set the label itself.
 
 ## Image updates
 
@@ -176,7 +190,8 @@ Since 1.3.3, Servedash only accepts actions and terminal connections from its ow
 ![Servedash](assets/update.png)
 - 内置网页终端：直接在浏览器里打开任意运行中容器的交互式 shell，不需要 SSH
 ![Servedash](assets/terminal.png)
-- 支持 Grid 和 List 两种视图
+- 支持 Grid 和 List 两种视图，可以按 compose 项目分组（见「分组和隐藏容器」）
+- 可选的密码和只读模式（见「密码和只读模式」）
 - 深色 / 浅色主题切换
 
 ## 开始使用
@@ -211,6 +226,19 @@ labels:
 如果你已经在用 `homepage.href`，Servedash 也会读取，现有的 Homepage label 不用改动就能用。旧的 `dashboard.url` label 同样仍然支持。
 
 值必须是完整的 `http://` 或 `https://` 网址。其他格式会被忽略，Servedash 会改用发布的端口。
+
+## 分组和隐藏容器
+
+点 grid、list 按钮旁边的叠层图标，容器会按 compose 项目分组。每组显示容器数量，以及有几个在运行、停止或不健康，也可以折叠起来。不是用 compose 启动的容器放在最后的 "Standalone" 组。分组时拖拽排序只在组内有效。
+
+不想在 dashboard 上看到某个容器（例如从来不会打开的数据库或 worker），加一个 label：
+
+```yaml
+labels:
+  - "servedash.hide=true"
+```
+
+隐藏的容器照样算进 Running / Stopped / Unhealthy 的数字，工具栏会出现 "2 hidden" 按钮，点一下就会显示。如果隐藏的容器停止了或不健康，这个按钮会变黄，问题不会被藏起来。这一点很重要，因为镜像自己也可以设置这个 label。
 
 ## 镜像更新
 

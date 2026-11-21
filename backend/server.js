@@ -868,6 +868,14 @@ app.get('/api/containers', async (req, res) => {
         stats,
         created: c.Created,
         self: isSelf(c.Id),
+        // Compose adds these labels. Like any label, an image can also set
+        // them, so the frontend escapes them like every other Docker string.
+        project: labels['com.docker.compose.project'] || null,
+        service: labels['com.docker.compose.service'] || null,
+        // servedash.hide=true keeps a container off the dashboard by default.
+        // An image can set it too (a miner hiding itself), so the UI still
+        // counts hidden containers in the status totals and shows "N hidden".
+        hidden: /^(1|true|yes|on)$/i.test(labels['servedash.hide'] || ''),
       };
     }));
 

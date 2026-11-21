@@ -162,6 +162,32 @@ button{cursor:pointer;border:none;background:none;font-family:inherit;color:inhe
 .f-dd-item.on{color:var(--text);background:var(--surface3)}
 .f-dd-item .f-count{margin-left:auto;opacity:.7}
 .view-btns{display:flex;gap:3px;margin-left:4px}
+.hidden-btn{width:auto;padding:0 9px;font-size:.72rem;font-weight:500;color:var(--text2)}
+.hidden-btn[hidden]{display:none}
+.hidden-btn.warn{color:var(--yellow);border-color:var(--yellow)}
+.hidden-btn.active.warn{color:#fff}
+
+/* COMPOSE GROUPS */
+.group+.group{margin-top:18px}
+.group-head{display:flex;align-items:center;gap:8px;width:100%;padding:4px 2px 8px;margin-bottom:10px;
+  border-bottom:1px solid var(--border);text-align:left;font-size:.82rem;font-weight:600;color:var(--text)}
+.group-head:hover .group-name{color:var(--accent)}
+.group-chev{color:var(--text3);transition:transform .15s;flex-shrink:0}
+.group.collapsed .group-chev{transform:rotate(-90deg)}
+.group.collapsed .group-head{margin-bottom:0}
+.group.collapsed .group-body{display:none}
+.group-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.group-name.standalone{color:var(--text2);font-style:italic}
+.group-sum{display:flex;gap:8px;font-family:var(--mono);font-size:.68rem;font-weight:500;color:var(--text2);white-space:nowrap}
+.gs-bad{color:var(--red)}
+.gs-warn{color:var(--orange)}
+.gs-pause{color:var(--yellow)}
+
+/* servedash.hide, when "N hidden" is switched on */
+/* filter, not opacity: the "up" entrance animation (fill-mode both) pins opacity at 1 */
+.card.is-hidden,.list-row.is-hidden{filter:opacity(.55)}
+.hid-tag{flex-shrink:0;margin-left:6px;padding:1px 5px;border-radius:4px;border:1px dashed var(--border2);
+  font-size:.6rem;font-weight:500;color:var(--text3);text-transform:uppercase;letter-spacing:.04em}
 
 /* GRID VIEW */
 .content{padding:14px 24px 28px}
@@ -466,6 +492,7 @@ button{cursor:pointer;border:none;background:none;font-family:inherit;color:inhe
       <div class="f-dd-item" data-f="unhealthy"><span class="f-dd-dot unhealthy"></span>Unhealthy<span class="f-count" id="cUnhealthy">0</span></div>
     </div>
   </div>
+  <button class="icon-btn hidden-btn" id="hiddenBtn" hidden title="Containers hidden by the servedash.hide label. Click to show them."></button>
   <div class="sort-btns">
     <button class="icon-btn" id="sortName" title="Sort by name (A–Z / Z–A)">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h11M3 12h7M3 18h4"/><path d="M17 8V5m0 0L15 7m2-2 2 2"/></svg>
@@ -481,6 +508,9 @@ button{cursor:pointer;border:none;background:none;font-family:inherit;color:inhe
     </button>
   </div>
   <div class="view-btns">
+    <button class="icon-btn" id="groupBtn" title="Group by compose project">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 2 7l10 5 10-5-10-5z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
+    </button>
     <button class="icon-btn active" id="gridBtn" title="Grid view">
       <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
     </button>

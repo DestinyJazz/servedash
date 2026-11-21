@@ -17,6 +17,9 @@ let uptimeDir = 'desc';
 let refreshTimer = null;
 let updates = {}; // containerName -> { status }
 let readOnly = false; // from /api/config; the backend enforces it, the UI just hides buttons
+let groupMode = localStorage.getItem('sd-group') === '1';
+let collapsedGroups = new Set(JSON.parse(localStorage.getItem('sd-group-collapsed') || '[]'));
+let showHidden = false; // reveal containers labelled servedash.hide=true
 
 // With a password set, an expired or missing session turns every API call
 // into a 401. Send the user to the login page instead of showing errors.
@@ -51,6 +54,19 @@ function setView(v) {
   render();
 }
 gridBtn.addEventListener('click', () => setView('grid'));
+const groupBtn = document.getElementById('groupBtn');
+groupBtn.classList.toggle('active', groupMode);
+groupBtn.addEventListener('click', () => {
+  groupMode = !groupMode;
+  localStorage.setItem('sd-group', groupMode ? '1' : '0');
+  groupBtn.classList.toggle('active', groupMode);
+  render();
+});
+document.getElementById('hiddenBtn').addEventListener('click', () => {
+  showHidden = !showHidden;
+  updateHiddenBtn();
+  render();
+});
 listBtn.addEventListener('click', () => setView('list'));
 // init button state
 gridBtn.classList.toggle('active', viewMode === 'grid');
@@ -101,6 +117,7 @@ async function loadContainers(isAuto = false) {
     if (isAuto && canPatch(containers, fresh)) {
       containers = fresh;
       patchContainers();
+      if (groupMode) patchGroupSummaries();
     } else {
       containers = fresh;
       render();
@@ -122,6 +139,7 @@ function canPatch(oldList, newList) {
     const o = oldByName[c.name];
     if (!o) return false;                       // new container
     if (o.status !== c.status) return false;    // running<->stopped flip
+    if (o.hidden !== c.hidden || o.project !== c.project) return false; // recreated with other labels
     const oRun = o.status === 'running', nRun = c.status === 'running';
     if (oRun !== nRun) return false;
   }
@@ -325,8 +343,9 @@ function matchesFilter(c) {
 function filtered() {
   return containers.filter(c => {
     const mf = matchesFilter(c);
-    const mq = !query || c.name.toLowerCase().includes(query) || c.image.toLowerCase().includes(query);
-    return mf && mq;
+    const mq = !query || c.name.toLowerCase().includes(query) || c.image.toLowerCase().includes(query)
+      || (c.project && c.project.toLowerCase().includes(query));
+    return mf && mq && (showHidden || !c.hidden);
   });
 }
 
@@ -381,6 +400,24 @@ function updateCounts() {
   // the active filter's count shown on the dropdown button
   const map = { all, running:run, exited:stop, paused:pause, unhealthy };
   document.getElementById('fCount').textContent = map[filter] != null ? map[filter] : all;
+  updateHiddenBtn();
+}
+
+// The counts above include hidden containers on purpose: servedash.hide can
+// come from an image's own LABEL, and a hidden container that's down (or a
+// miner hiding itself) must not disappear from the totals. The "N hidden"
+// button turns yellow when one of them needs attention.
+function updateHiddenBtn() {
+  const btn = document.getElementById('hiddenBtn');
+  const hidden = containers.filter(c => c.hidden);
+  btn.hidden = hidden.length === 0;
+  btn.textContent = `${hidden.length} hidden`;
+  const trouble = hidden.filter(c => sClass(c) !== 'running').length;
+  btn.classList.toggle('warn', trouble > 0);
+  btn.classList.toggle('active', showHidden);
+  btn.title = (showHidden ? 'Showing' : 'Hiding') + ` ${hidden.length} container${hidden.length === 1 ? '' : 's'} labelled servedash.hide`
+    + (trouble ? `. ${trouble} of them ${trouble === 1 ? 'is' : 'are'} not running normally.` : '.')
+    + (showHidden ? ' Click to hide them.' : ' Click to show them.');
 }
 
 /* RENDER */
@@ -403,9 +440,76 @@ function render() {
     wrap.innerHTML = `<div class="${viewMode === 'grid' ? 'grid' : ''}"><div class="empty"><div class="empty-icon">🔍</div><h3>No containers found</h3><p>Try adjusting your filter or search.</p></div></div>`;
     return;
   }
-  wrap.innerHTML = viewMode === 'grid' ? renderGrid(items) : renderList(items);
+  wrap.innerHTML = groupMode ? renderGroups(items)
+    : viewMode === 'grid' ? renderGrid(items) : renderList(items);
   wrap.querySelectorAll('.card, .list-row').forEach((el,i) => { el.style.animationDelay = `${i*20}ms`; });
   attachDrag();
+}
+
+/* COMPOSE GROUPS
+   Containers are grouped by the com.docker.compose.project label after
+   search and filters run, so empty groups don't show. Projects sort by
+   name; containers without one go last, under "Standalone". */
+function groupKey(c) { return c.project || ''; }
+
+// Status summary for a whole project, not just the members that pass the
+// current filter: a problem in the group should show even when it's filtered
+// out. Only numbers and fixed words, so it's safe to patch with innerHTML.
+function groupSummary(key) {
+  const members = containers.filter(c => groupKey(c) === key && (showHidden || !c.hidden));
+  const n = (f) => members.filter(f).length;
+  const run = n(c => c.status === 'running');
+  const down = n(c => c.status !== 'running' && c.status !== 'paused');
+  const sick = n(c => sClass(c) === 'unhealthy');
+  const paused = n(c => c.status === 'paused');
+  return `<span>${members.length}</span><span>${run} running</span>`
+    + (down ? `<span class="gs-bad">${down} stopped</span>` : '')
+    + (sick ? `<span class="gs-warn">${sick} unhealthy</span>` : '')
+    + (paused ? `<span class="gs-pause">${paused} paused</span>` : '');
+}
+
+function renderGroups(items) {
+  const byKey = new Map();
+  items.forEach(c => {
+    const k = groupKey(c);
+    if (!byKey.has(k)) byKey.set(k, []);
+    byKey.get(k).push(c);
+  });
+  const keys = [...byKey.keys()].filter(k => k).sort((a, b) => a.localeCompare(b));
+  if (byKey.has('')) keys.push('');
+  return keys.map((k, i) => {
+    const members = byKey.get(k);
+    const body = viewMode === 'grid' ? renderGrid(members) : renderList(members, i === 0);
+    return `<section class="group${collapsedGroups.has(k) ? ' collapsed' : ''}" data-group="${esc(k)}">
+      <button class="group-head" data-action="group-toggle" data-group="${esc(k)}" title="${esc(k ? `Compose project: ${k}` : 'Containers not started by docker compose')}">
+        <svg class="group-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>
+        <span class="group-name${k ? '' : ' standalone'}">${esc(k || 'Standalone')}</span>
+        <span class="group-sum" data-field="group-sum">${groupSummary(k)}</span>
+      </button>
+      <div class="group-body">${body}</div>
+    </section>`;
+  }).join('');
+}
+
+function toggleGroup(key) {
+  if (collapsedGroups.has(key)) collapsedGroups.delete(key); else collapsedGroups.add(key);
+  localStorage.setItem('sd-group-collapsed', JSON.stringify([...collapsedGroups]));
+  document.querySelectorAll('#container .group').forEach(g => {
+    if (g.dataset.group === key) g.classList.toggle('collapsed', collapsedGroups.has(key));
+  });
+}
+
+// Group headers show live counts; keep them current on auto-refresh patches.
+function patchGroupSummaries() {
+  document.querySelectorAll('#container .group').forEach(g => {
+    const sum = g.querySelector('[data-field="group-sum"]');
+    if (sum) sum.innerHTML = groupSummary(g.dataset.group);
+  });
+}
+
+// Small marker on containers that are only shown because "N hidden" is on.
+function hidTag(c) {
+  return c.hidden ? '<span class="hid-tag" title="Hidden by the servedash.hide label">hidden</span>' : '';
 }
 
 function renderGrid(items) {
@@ -443,12 +547,12 @@ function renderGrid(items) {
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
           Open
         </button>`;
-    return `<div class="card ${sc}" draggable="true" data-name="${esc(c.name)}">
+    return `<div class="card ${sc}${c.hidden ? ' is-hidden' : ''}" draggable="true" data-name="${esc(c.name)}" data-group="${esc(groupKey(c))}">
       <div class="ch">
         <div class="drag-grip" title="Drag to reorder">⠿</div>
         <div class="avatar">${esc(init(c.name))}</div>
         <div class="cmeta">
-          <div class="cname" title="${esc(c.name)}">${esc(c.name)}</div>
+          <div class="cname" title="${esc(c.name)}">${esc(c.name)}${hidTag(c)}</div>
           <div class="cimage" title="${esc(c.image)}">${esc(c.image)}</div>
         </div>
         <div class="sbadge ${sc}" data-field="badge"><div class="sdot"></div>${sLabel(c)}</div>
@@ -475,11 +579,11 @@ function renderGrid(items) {
   }).join('')}</div>`;
 }
 
-function renderList(items) {
+function renderList(items, withHeader = true) {
   return `<div class="list">
-    <div class="list-header">
+    ${withHeader ? `<div class="list-header">
       <div>Container</div><div>Image</div><div>Status</div><div>CPU</div><div>Memory</div><div style="text-align:right">Actions</div>
-    </div>
+    </div>` : ''}
     ${items.map(c => {
       const sc  = sClass(c);
       const hs  = c.stats !== null;
@@ -510,11 +614,11 @@ function renderList(items) {
             Open
           </button>`;
 
-      return `<div class="list-row ${sc}" draggable="true" data-name="${esc(c.name)}">
+      return `<div class="list-row ${sc}${c.hidden ? ' is-hidden' : ''}" draggable="true" data-name="${esc(c.name)}" data-group="${esc(groupKey(c))}">
         <div class="list-name">
           <div class="drag-grip list-grip" title="Drag to reorder">⠿</div>
           <div class="list-avatar">${esc(init(c.name))}</div>
-          <div class="list-cname" title="${esc(c.name)}">${esc(c.name)}</div>
+          <div class="list-cname" title="${esc(c.name)}">${esc(c.name)}</div>${hidTag(c)}
         </div>
         <div class="list-image" title="${esc(c.image)}">${esc(c.image)}</div>
         <div><div class="sbadge ${sc}" data-field="badge"><div class="sdot"></div>${sLabel(c)}</div>${updateBadge(c, true)}</div>
@@ -603,6 +707,9 @@ document.getElementById('container').addEventListener('click', (e) => {
       break;
     case 'logs':
       openLogs(id, name);
+      break;
+    case 'group-toggle':
+      toggleGroup(el.dataset.group);
       break;
     case 'term':
       if (!readOnly) openTerminal(id, name);
@@ -888,12 +995,14 @@ document.getElementById('updateOverlay').addEventListener('click', e => { if (e.
 
 /* DRAG & DROP REORDER */
 let dragName = null;
+let dragGroup = null;
 function attachDrag() {
   const wrap = document.getElementById('container');
   const els = wrap.querySelectorAll('[draggable="true"]');
   els.forEach(el => {
     el.addEventListener('dragstart', e => {
       dragName = el.dataset.name;
+      dragGroup = el.dataset.group;
       el.classList.add('dragging');
       e.dataTransfer.effectAllowed = 'move';
     });
@@ -902,6 +1011,8 @@ function attachDrag() {
       wrap.querySelectorAll('.drop-target').forEach(x => x.classList.remove('drop-target'));
     });
     el.addEventListener('dragover', e => {
+      // In group mode, only reorder inside the same group.
+      if (groupMode && el.dataset.group !== dragGroup) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = 'move';
       if (el.dataset.name !== dragName) el.classList.add('drop-target');
@@ -912,6 +1023,7 @@ function attachDrag() {
       el.classList.remove('drop-target');
       const targetName = el.dataset.name;
       if (!dragName || dragName === targetName) return;
+      if (groupMode && el.dataset.group !== dragGroup) return;
       reorder(dragName, targetName);
     });
   });

@@ -24,6 +24,9 @@ const BASE = process.env.SERVEDASH_URL || 'http://localhost:3000';
 const OTHER_SITE_PORT = 3999; // a different origin, standing in for "some other website"
 const C_BREAKOUT = 'sd-sec-breakout';
 const C_JSURL = 'sd-sec-jsurl';
+const C_PROJECT = 'sd-sec-project';
+// Compose project label that tries to inject markup into the group header
+const PROJECT_PAYLOAD = 'sdx"><img src=x onerror="window.__sd_marker=3">';
 
 const CHROME_CANDIDATES = [
   process.env.CHROME_PATH,
@@ -46,7 +49,7 @@ function docker(...args) {
 }
 
 function cleanup() {
-  for (const n of [C_BREAKOUT, C_JSURL]) {
+  for (const n of [C_BREAKOUT, C_JSURL, C_PROJECT]) {
     try { execFileSync('docker', ['rm', '-f', n], { stdio: 'ignore' }); } catch { /* not there */ }
   }
 }
@@ -91,6 +94,9 @@ const OTHER_SITE_PAGE = `<!doctype html><script>
   // A javascript: URL
   docker('run', '-d', '--name', C_JSURL,
     '--label', 'servedash.url=javascript:window.__sd_marker=2',
+    'alpine', 'sleep', '600');
+  docker('run', '-d', '--name', C_PROJECT,
+    '--label', `com.docker.compose.project=${PROJECT_PAYLOAD}`,
     'alpine', 'sleep', '600');
 
   const otherSite = http.createServer((req, res) => {
@@ -144,6 +150,26 @@ const OTHER_SITE_PAGE = `<!doctype html><script>
     await page.hover(`[data-name="${C_BREAKOUT}"] .ca.open`).catch(() => {});
     await page.click(`[data-name="${C_JSURL}"] .ca.open`, { force: true, timeout: 2000 }).catch(() => {});
     check('label payloads did not run', (await page.evaluate(() => window.__sd_marker)) === undefined);
+
+    // Group mode renders the compose project label in a header.
+    const gp = await browser.newPage();
+    gp.on('pageerror', (e) => cspErrors.push(`group page: ${e.message}`));
+    await gp.addInitScript(() => localStorage.setItem('sd-group', '1'));
+    await gp.goto(BASE, { waitUntil: 'networkidle' });
+    await gp.waitForSelector(`[data-name="${C_PROJECT}"]`, { timeout: 10000 });
+    const grp = await gp.evaluate((payload) => {
+      const sec = [...document.querySelectorAll('#container .group')].find((g) => g.dataset.group === payload);
+      return {
+        found: !!sec,
+        text: sec && sec.querySelector('.group-name').textContent,
+        imgs: document.querySelectorAll('#container .group-head img').length,
+        onAttrs: [...document.querySelectorAll('#container *')].some((el) => [...el.attributes].some((a) => /^on/i.test(a.name))),
+        marker: window.__sd_marker,
+      };
+    }, PROJECT_PAYLOAD);
+    check('compose project label shows as plain text in the group header',
+      grp.found && grp.text === PROJECT_PAYLOAD && grp.imgs === 0 && !grp.onAttrs && grp.marker === undefined, JSON.stringify(grp));
+    await gp.close();
 
     // CSP as a second line of defense: an inline handler added at runtime must
     // not run. Done in a separate page, because the browser logs the blocked
