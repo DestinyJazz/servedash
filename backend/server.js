@@ -8,9 +8,11 @@ const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
 // Servedash version — keep in sync with the git tag / GHCR image tag on release.
-const VERSION = '1.3.3';
+const VERSION = '1.4.0';
 
 const app = express();
+// Don't announce the framework in every response (X-Powered-By: Express).
+app.disable('x-powered-by');
 const docker = new Docker({ socketPath: '/var/run/docker.sock' });
 
 // Persistent data directory (mount a volume here to keep order across restarts)
@@ -39,6 +41,9 @@ ensureDataDir();
    the remote digest for the same tag. Private images and other
    registries are reported as 'unsupported'. Results are cached.
    ────────────────────────────────────────────────────────── */
+
+// A registry that never answers must not hang the update check.
+const REGISTRY_TIMEOUT_MS = 15000;
 
 const UPDATE_CACHE = new Map(); // "<registry>/<repo>:<tag>" -> { remoteDigest, checkedAt }
 const UPDATE_TTL = 30 * 60 * 1000; // 30 min
@@ -103,7 +108,7 @@ function parseImage(ref) {
 // Get an anonymous pull token for a repo on a given registry
 async function registryToken(registry, repo) {
   const cfg = REGISTRIES[registry];
-  const r = await fetch(cfg.tokenUrl(repo));
+  const r = await fetch(cfg.tokenUrl(repo), { signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS) });
   if (!r.ok) throw new Error(`token ${r.status}`);
   const j = await r.json();
   // Docker Hub returns { token }, GHCR/lscr return { token } too (sometimes { access_token })
@@ -132,6 +137,7 @@ async function remoteDigest(parsed) {
   const token = await registryToken(parsed.registry, parsed.repo);
   const url = `https://${cfg.host}/v2/${parsed.repo}/manifests/${parsed.tag}`;
   const r = await fetch(url, {
+    signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS),
     method: 'HEAD',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -155,6 +161,7 @@ async function listTags(parsed) {
   const cfg = REGISTRIES[parsed.registry];
   const token = await registryToken(parsed.registry, parsed.repo);
   const r = await fetch(`https://${cfg.host}/v2/${parsed.repo}/tags/list?n=1000`, {
+    signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS),
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!r.ok) throw new Error(`tags list ${r.status}`);
@@ -291,6 +298,8 @@ app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'no-referrer');
+  // Browser features Servedash never uses stay off for it and anything it loads.
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), usb=(), payment=(), interest-cohort=()');
   next();
 });
 
@@ -301,6 +310,24 @@ app.use((req, res, next) => {
 });
 
 app.use(express.json());
+
+// One line per security-relevant event on stdout (docker logs), so a login
+// burst or a stopped container can be traced later. Never the password.
+function audit(req, event, detail = '') {
+  const addr = (req.socket && req.socket.remoteAddress) || '-';
+  console.log(`[audit] ${new Date().toISOString()} ${addr} ${event}${detail ? ` ${detail}` : ''}`);
+}
+
+// Container ids and names only use [a-zA-Z0-9_.-]. Anything else is refused
+// before it reaches Docker: the id goes into Docker API paths unescaped
+// (/containers/<id>/json), so "../../images/prune?" would otherwise point a
+// request at a different Docker endpoint. Docker currently answers such paths
+// with a redirect that dockerode doesn't follow, but that is luck, not design.
+const CONTAINER_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}$/;
+app.param('id', (req, res, next, id) => {
+  if (CONTAINER_ID_RE.test(id)) return next();
+  res.status(400).json({ error: 'Invalid container id' });
+});
 
 /* ──────────────────────────────────────────────────────────
    OPTIONAL PASSWORD + READ-ONLY MODE
@@ -412,6 +439,7 @@ app.post('/api/login', (req, res) => {
   if (mine.count >= LOGIN_MAX_PER_ADDR || total.count >= LOGIN_MAX_TOTAL) {
     const wait = Math.ceil((LOGIN_WINDOW_MS - (now - Math.min(mine.first, total.first))) / 1000);
     res.setHeader('Retry-After', String(Math.max(wait, 1)));
+    audit(req, 'login-blocked', '(too many failed attempts)');
     return res.status(429).json({ error: 'Too many failed attempts. Try again later.' });
   }
 
@@ -419,6 +447,7 @@ app.post('/api/login', (req, res) => {
   if (!passwordMatches(password)) {
     loginFails.set(addr, { count: mine.count + 1, first: mine.first });
     Object.assign(totalFails, { count: total.count + 1, first: total.first });
+    audit(req, 'login-failed');
     return res.status(401).json({ error: 'Wrong password' });
   }
 
@@ -427,6 +456,7 @@ app.post('/api/login', (req, res) => {
   const token = crypto.randomBytes(32).toString('base64url');
   sessions.set(token, now + SESSION_TTL_MS);
   res.setHeader('Set-Cookie', sessionCookie(req, token, SESSION_TTL_MS / 1000));
+  audit(req, 'login');
   res.json({ success: true });
 });
 
@@ -754,6 +784,7 @@ app.post('/api/containers/:id/update', async (req, res) => {
 
     // 4. Only now remove the renamed original.
     await container.remove({ force: true });
+    audit(req, 'update', origName);
     res.json({ success: true });
   } catch (err) {
     if (newContainer) await newContainer.remove({ force: true }).catch(() => {});
@@ -1115,6 +1146,7 @@ app.post('/api/containers/:id/:action', async (req, res) => {
   try {
     const container = docker.getContainer(id);
     await container[action]();
+    audit(req, action, id);
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -1163,6 +1195,8 @@ function wsSend(ws, msg) {
 }
 
 const execStreams = new Map(); // ws -> exec duplex stream, for cleanup on disconnect
+const EXEC_MAX = 10;           // open terminals at once
+let pendingExec = 0;           // accepted, still probing for a shell
 
 async function handleExecSocket(ws, containerId) {
   const container = docker.getContainer(containerId);
@@ -1228,7 +1262,7 @@ const wss = new WebSocketServer({ noServer: true });
 
 server.on('upgrade', (req, socket, head) => {
   const match = /^\/ws\/exec\/([^/?]+)/.exec(req.url || '');
-  if (!match) return socket.destroy();
+  if (!match || !CONTAINER_ID_RE.test(match[1])) return socket.destroy();
   // WebSockets aren't covered by CORS at all: any page can open one to any
   // address. Without this check, a page on another site could open a shell.
   if (!isSameOrigin(req)) {
@@ -1245,16 +1279,23 @@ server.on('upgrade', (req, socket, head) => {
     socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
     return socket.destroy();
   }
+  // Each terminal runs an exec process in a container; don't let them pile up.
+  if (execStreams.size + pendingExec >= EXEC_MAX) {
+    socket.write('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');
+    return socket.destroy();
+  }
+  audit(req, 'terminal', match[1]);
   wss.handleUpgrade(req, socket, head, (ws) => {
     wss.emit('connection', ws, req, match[1]);
   });
 });
 
 wss.on('connection', (ws, req, containerId) => {
+  pendingExec++;
   handleExecSocket(ws, containerId).catch((e) => {
     wsSend(ws, { type: 'error', message: e.message });
     ws.close(1011);
-  });
+  }).finally(() => { pendingExec--; });
 });
 
 server.listen(PORT, () => {

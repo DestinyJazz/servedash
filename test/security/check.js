@@ -119,6 +119,39 @@ const OTHER_SITE_PAGE = `<!doctype html><script>
     check("CSP present with script-src 'self'", /script-src 'self'(;|$)/.test(csp), csp ? '' : 'missing');
     check('CSP forbids framing', /frame-ancestors 'none'/.test(csp));
     check('X-Frame-Options DENY', r.headers.get('x-frame-options') === 'DENY');
+    check('no X-Powered-By header', !r.headers.get('x-powered-by'), r.headers.get('x-powered-by') || '');
+    check('Permissions-Policy turns off unused browser features', /camera=\(\)/.test(r.headers.get('permissions-policy') || ''));
+
+    // Container ids go into Docker API paths unescaped, so "../" must never
+    // get through (it would point the request at another Docker endpoint).
+    for (const [how, url, method] of [
+      ['GET', `${BASE}/api/containers/..%2F..%2Fversion%3F/logs`, 'GET'],
+      ['GET (live logs)', `${BASE}/api/containers/x%2F..%2F..%2Finfo%3F/logs/stream`, 'GET'],
+      ['POST', `${BASE}/api/containers/..%2F..%2Fimages%2Fprune%3F/start`, 'POST'],
+    ]) {
+      const rr = await fetch(url, { method });
+      check(`container id with ../ is refused (${how})`, rr.status === 400, `status ${rr.status}`);
+    }
+    check('container id with ../ is refused (terminal WebSocket)',
+      (await wsFromOrigin(undefined, '..%2F..%2Fversion%3F')) === 'rejected');
+
+    // At most 10 terminals at once: the 11th is refused, closing frees them.
+    {
+      const socks = [];
+      const opened = await Promise.all(Array.from({ length: 11 }, () => new Promise((resolve) => {
+        const sk = new WebSocket(`${BASE.replace(/^http/, 'ws')}/ws/exec/${C_BREAKOUT}`);
+        socks.push(sk);
+        sk.on('message', () => resolve('open'));
+        sk.on('unexpected-response', (q, res2) => resolve(`http ${res2.statusCode}`));
+        sk.on('error', () => resolve('error'));
+        setTimeout(() => resolve('timeout'), 8000);
+      })));
+      socks.forEach((sk) => { try { sk.terminate(); } catch {} });
+      const nOpen = opened.filter((x) => x === 'open').length;
+      check('at most 10 terminals at once (the 11th gets 429)', nOpen === 10 && opened.includes('http 429'), opened.join(','));
+      await new Promise((res2) => setTimeout(res2, 1500));
+      check('...and closing them frees the slots', (await wsFromOrigin(undefined, C_BREAKOUT)) === 'data');
+    }
 
     const list = await r.json();
     const byName = Object.fromEntries(list.map((c) => [c.name, c]));
