@@ -301,6 +301,11 @@ button{cursor:pointer;border:none;background:none;font-family:inherit;color:inhe
 .tp-btn:hover:not(:disabled){border-color:var(--border2);background:var(--surface3)}
 .tp-btn:disabled{opacity:.4;cursor:default}
 .tp-btn.stop{color:var(--red)}
+/* Logs button when the logs matter most (unhealthy / restart loop) */
+.ca.logs.warn,.la.logs.warn,.tp-btn.logs.warn{color:var(--orange);background:rgba(249,115,22,.12)}
+.ca.logs.loop,.la.logs.loop,.tp-btn.logs.loop{color:var(--purple);background:var(--purple-bg)}
+.la.logs.warn,.tp-btn.logs.warn{border-color:rgba(249,115,22,.45)}
+.la.logs.loop,.tp-btn.logs.loop{border-color:rgba(168,85,247,.45)}
 .tp-up{color:var(--orange)}
 .tp-hint{margin-top:10px;font-size:.66rem;color:var(--text3)}
 [data-readonly="true"] .tp-btn.term,[data-readonly="true"] .tp-act{display:none}
@@ -427,14 +432,14 @@ body.map-view .sort-btns,body.map-view #groupBtn{display:none}
 .port-menu-wrap{position:relative;flex:1}
 .port-menu-wrap .ca{width:100%}
 .port-dropdown{
-  position:absolute;bottom:calc(100% + 4px);left:0;right:0;z-index:50;
+  position:absolute;bottom:calc(100% + 4px);left:0;min-width:100%;white-space:nowrap;z-index:50;
   background:var(--surface2);border:1px solid var(--border2);border-radius:8px;
   overflow:hidden;box-shadow:var(--shadow);
   display:none;flex-direction:column;
 }
 .port-menu-wrap.open .port-dropdown{display:flex}
 .port-option{
-  display:flex;align-items:center;justify-content:space-between;
+  display:flex;align-items:center;justify-content:space-between;gap:18px;
   padding:8px 12px;font-size:.72rem;font-family:var(--mono);
   color:var(--text2);cursor:pointer;transition:background .12s,color .12s;
   border-bottom:1px solid var(--border);
@@ -633,10 +638,10 @@ body.map-view .sort-btns,body.map-view #groupBtn{display:none}
 </header>
 
 <div class="stats-row">
-  <div class="stat-card"><div class="stat-icon si-blue">📦</div><div><div class="stat-label">Total</div><div class="stat-val sv-blue" id="sTotal">—</div></div></div>
-  <div class="stat-card"><div class="stat-icon si-green">▶</div><div><div class="stat-label">Running</div><div class="stat-val sv-green" id="sRunning">—</div></div></div>
-  <div class="stat-card"><div class="stat-icon si-red">■</div><div><div class="stat-label">Stopped</div><div class="stat-val sv-red" id="sStopped">—</div></div></div>
-  <div class="stat-card"><div class="stat-icon si-gray">🖼</div><div><div class="stat-label">Images</div><div class="stat-val" id="sImages">—</div></div></div>
+  <div class="stat-card"><div class="stat-icon si-blue">📦</div><div><div class="stat-label">Total</div><div class="stat-val sv-blue" id="sTotal">-</div></div></div>
+  <div class="stat-card"><div class="stat-icon si-green">▶</div><div><div class="stat-label">Running</div><div class="stat-val sv-green" id="sRunning">-</div></div></div>
+  <div class="stat-card"><div class="stat-icon si-red">■</div><div><div class="stat-label">Stopped</div><div class="stat-val sv-red" id="sStopped">-</div></div></div>
+  <div class="stat-card"><div class="stat-icon si-gray">🖼</div><div><div class="stat-label">Images</div><div class="stat-val" id="sImages">-</div></div></div>
 </div>
 
 <div class="toolbar">

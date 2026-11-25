@@ -6,7 +6,7 @@ services:
     ports:
       - "3000:3000"
     volumes:
-      # Docker socket, read-write — required for container discovery, the
+      # Docker socket, read-write. Required for container discovery, the
       # built-in terminal (docker exec), and one-click image updates
       # (pull/stop/recreate). This is equivalent to root on the host.
       # Only expose Servedash on a trusted network.
@@ -15,7 +15,7 @@ services:
       - servedash-data:/app-data
     environment:
       # Auto-refresh interval in seconds. 0 or omit = disable auto-refresh.
-      - REFRESH_INTERVAL=15
+      - REFRESH_INTERVAL=60
       # Image update check interval in minutes. 0 = manual only (click the button).
       - UPDATE_CHECK_INTERVAL=0
       # Require a password (recommended). Without one, anyone who can reach

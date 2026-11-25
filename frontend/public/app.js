@@ -170,6 +170,13 @@ function patchContainers() {
         el.classList.remove('running','exited','paused','unhealthy','restarting','dead');
         el.classList.add(sc);
       }
+      // healthy <-> unhealthy flips arrive as a patch, so keep Logs in step
+      const lb = el.querySelector('[data-field="logs-btn"]');
+      if (lb) {
+        lb.classList.remove('warn', 'loop');
+        if (logsCls(c)) lb.classList.add(logsCls(c));
+        lb.title = logsTitle(c);
+      }
       // restart count keeps climbing while a container crash-loops
       const rb = el.querySelector('[data-field="restarts"]');
       if (rb) {
@@ -210,6 +217,8 @@ async function loadUpdates(manual = false) {
   try {
     const d = await get('/api/updates');
     updates = d.updates || {};
+    updatesChecked = true;
+    setUpdateSortTitle();
     render();
     reflectSelfUpdate();
     if (manual) {
@@ -265,6 +274,28 @@ function restartBadge(c) {
 }
 function restartTitle(n) {
   return `Restarted automatically ${n} time${n === 1 ? '' : 's'} by its restart policy since it was last started by hand`;
+}
+
+// The Logs button stands out when the logs are the first place to look:
+// orange for unhealthy, purple for a restart loop (issue #3).
+// A crash loop cycles through "running" for a few seconds, "exited" for a
+// moment, then "restarting". Count all three as looping, or the highlight
+// would flicker with every refresh: restarted by the policy at least once,
+// and up (or exited) for under a minute.
+function inRestartLoop(c) {
+  if (c.status === 'restarting') return true;
+  if (!(c.restartCount > 0)) return false;
+  const st = c.statusText || '';
+  return (c.status === 'running' && /^Up (Less than a second|\d+ seconds?)\b/.test(st))
+    || (c.status === 'exited' && /^Exited \(\d+\) (Less than a second|\d+ seconds?) ago/.test(st));
+}
+function logsCls(c) {
+  if (sClass(c) === 'unhealthy') return 'warn';
+  return inRestartLoop(c) ? 'loop' : '';
+}
+function logsTitle(c) {
+  if (sClass(c) === 'unhealthy') return 'Unhealthy: the logs may say why';
+  return inRestartLoop(c) ? 'Keeps restarting: the logs may say why' : 'Show logs';
 }
 
 function barCls(v) { return v >= 90 ? 'hot' : v >= 80 ? 'warn' : ''; }
@@ -474,7 +505,7 @@ function updateHiddenBtn() {
 function updateBadge(c, compact) {
   const u = updates[c.name];
   if (!u || u.status !== 'update') return '';
-  const title = u.latestVersion ? `Version ${u.latestVersion} is available — click for details` : 'A newer image is available — click to update';
+  const title = u.latestVersion ? `Version ${u.latestVersion} is available. Click for details` : 'A newer image is available. Click to update';
   const label = compact ? '↑' : u.latestVersion ? `↑ ${esc(u.latestVersion)}` : '↑ Update';
   const tag = compact ? 'span' : 'div';
   return `${compact ? ' ' : ''}<${tag} class="ubadge" title="${esc(title)}" data-action="update" data-id="${esc(c.fullId)}" data-name="${esc(c.name)}">${label}</${tag}>`;
@@ -618,7 +649,7 @@ function renderGrid(items) {
       ${ports.length ? `<div class="cports">${ports.map(p=>`<span class="ptag">${p.PublicPort}→${p.PrivatePort}${p.Type === 'udp' ? '/udp' : ''}</span>`).join('')}</div>` : ''}
       <div class="cactions">
         ${openBtn}
-        <button class="ca logs" data-action="logs" data-id="${esc(c.fullId)}" data-name="${esc(c.name)}">
+        <button class="ca logs ${logsCls(c)}" data-field="logs-btn" title="${esc(logsTitle(c))}" data-action="logs" data-id="${esc(c.fullId)}" data-name="${esc(c.name)}">
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
           Logs
         </button>
@@ -640,8 +671,8 @@ function renderList(items, withHeader = true) {
     ${items.map(c => {
       const sc  = sClass(c);
       const hs  = c.stats !== null;
-      const cpu = hs ? `${c.stats.cpu}%` : '—';
-      const mem = hs ? `${c.stats.memUsage} MB` : '—';
+      const cpu = hs ? `${c.stats.cpu}%` : '-';
+      const mem = hs ? `${c.stats.memUsage} MB` : '-';
       const url = buildUrl(c);
       const pubPorts = publicPorts(c);
       const multiPort = !c.url && pubPorts.length > 1;
@@ -679,7 +710,7 @@ function renderList(items, withHeader = true) {
         <div class="list-stat" data-field="mem-val">${mem}</div>
         <div class="list-actions">
           ${listOpenBtn}
-          <button class="la logs" data-action="logs" data-id="${esc(c.fullId)}" data-name="${esc(c.name)}">
+          <button class="la logs ${logsCls(c)}" data-field="logs-btn" title="${esc(logsTitle(c))}" data-action="logs" data-id="${esc(c.fullId)}" data-name="${esc(c.name)}">
             <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
             Logs
           </button>
@@ -777,7 +808,7 @@ async function act(id, action, name) {
   try {
     const r = await fetch(`/api/containers/${id}/${action}`, { method: 'POST' });
     if (!r.ok) throw new Error();
-    toast(`${name} — ${action} successful`);
+    toast(`${name}: ${action} successful`);
     setTimeout(loadAll, 900);
   } catch {
     toast(`Failed to ${action} ${name}`, 'err');
@@ -1048,14 +1079,14 @@ function selfUpdateHelp(s, latestVersion) {
   } else {
     how = `<p>Pull the new image on the host, then remove this container and start it again with the same <code>docker run</code> options:</p><pre class="confirm-cmd">${esc(`docker pull ${target}`)}</pre>`;
   }
-  return `<p><b>Servedash can't update its own container.</b> Updating means stopping the old container and starting a new one — but Servedash runs inside the container it would have to stop, so it would shut itself down halfway and never start the new one. Other containers aren't affected and still update in one click.</p>${how}`;
+  return `<p><b>Servedash can't update its own container.</b> Updating means stopping the old container and starting a new one, but Servedash runs inside the container it would have to stop, so it would shut itself down halfway and never start the new one. Other containers aren't affected and still update in one click.</p>${how}`;
 }
 
 // Pinned version tag (e.g. 1.2.1): pulling the same tag again changes nothing,
 // and jumping versions automatically could cross a breaking major upgrade.
 function pinnedUpdateHelp(c, latestVersion) {
   return `<p><b>${esc(c.name)}</b> is pinned to a specific version, and <b>${esc(latestVersion)}</b> is available.</p>
-    <p>Servedash doesn't change pinned versions for you — a newer version can include breaking changes (a database major upgrade, for example). To update, change the image in your compose file or <code>docker run</code> command to <code>${esc(withTag(c.image, latestVersion))}</code> and recreate the container.</p>`;
+    <p>Servedash doesn't change pinned versions for you, because a newer version can include breaking changes (a database major upgrade, for example). To update, change the image in your compose file or <code>docker run</code> command to <code>${esc(withTag(c.image, latestVersion))}</code> and recreate the container.</p>`;
 }
 
 async function openUpdateConfirm(id, name) {
@@ -1261,7 +1292,18 @@ sortUptimeBtn.addEventListener('click', () => {
   render();
 });
 
-sortUpdateBtn.addEventListener('click', () => {
+// With UPDATE_CHECK_INTERVAL=0 nothing is checked until someone asks, and
+// sorting by updates then did nothing visible (issue #2). Say so in the
+// tooltip, and when clicked with no results yet, run the check first.
+let updatesChecked = false;
+function setUpdateSortTitle() {
+  sortUpdateBtn.title = updatesChecked
+    ? 'Sort by update available'
+    : "Image updates haven't been checked yet. Click to check now and sort";
+}
+setUpdateSortTitle();
+sortUpdateBtn.addEventListener('click', async () => {
+  if (!updatesChecked) await loadUpdates(true);
   sortMode = 'update';
   clearSortActive();
   sortUpdateBtn.classList.add('active');
@@ -1309,7 +1351,7 @@ function reflectSelfUpdate() {
   const hasUpdate = u && u.status === 'update';
   vt.classList.toggle('has-update', !!hasUpdate);
   vt.title = hasUpdate
-    ? `A new Servedash version${u.latestVersion ? ` (${u.latestVersion})` : ''} is available — click for release notes`
+    ? `A new Servedash version${u.latestVersion ? ` (${u.latestVersion})` : ''} is available. Click for release notes`
     : 'View release notes';
 }
 

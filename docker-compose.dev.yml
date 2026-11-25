@@ -6,7 +6,7 @@ services:
     ports:
       - "${PORT:-3000}:3000"
     volumes:
-      # Read-write — required for the built-in terminal (docker exec) and
+      # Read-write: required for the built-in terminal (docker exec) and
       # one-click image updates (pull/stop/recreate). Equivalent to root
       # on the host; fine for local dev, keep off untrusted networks.
       - /var/run/docker.sock:/var/run/docker.sock

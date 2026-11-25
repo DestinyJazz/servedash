@@ -1008,7 +1008,7 @@
     const open = btn('Open', 'open', { action: 'open', url: url || '' }, url || (isRun ? 'No URL' : 'Container not running'));
     open.disabled = !url;
     acts.appendChild(open);
-    acts.appendChild(btn('Logs', 'logs', { action: 'logs', id: c.fullId, name: c.name }));
+    acts.appendChild(btn('Logs', `logs ${logsCls(c)}`, { action: 'logs', id: c.fullId, name: c.name }, logsTitle(c)));
     if (isRun) acts.appendChild(btn('Term', 'term', { action: 'term', id: c.fullId, name: c.name }));
     let actions = [];
     if (c.status === 'restarting') actions = ['stop'];

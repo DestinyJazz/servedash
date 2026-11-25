@@ -608,10 +608,10 @@ function classifyRisk(info) {
   const labels = (info.Config && info.Config.Labels) || {};
 
   if (labels['com.docker.compose.project']) {
-    reasons.push('Managed by docker-compose — recreating here may drift from your compose file; next "docker compose up -d" may not behave as expected.');
+    reasons.push('Managed by docker-compose. Recreating it here may drift from your compose file, and the next "docker compose up -d" may not behave as expected.');
   }
   if (Object.keys(labels).some((k) => k.startsWith('io.portainer.'))) {
-    reasons.push('Managed by a Portainer stack — recreating here may cause it to fall out of sync with Portainer.');
+    reasons.push('Managed by a Portainer stack. Recreating it here may put it out of sync with Portainer.');
   }
   const hc = info.HostConfig || {};
   if ((hc.VolumesFrom || []).length) reasons.push('Uses VolumesFrom (mounts volumes from another container).');
@@ -694,7 +694,7 @@ app.post('/api/containers/:id/update', async (req, res) => {
 
   if (isSelf(old.Id)) {
     UPDATE_IN_PROGRESS.delete(id);
-    return res.status(400).json({ error: "Servedash can't update its own container — it would stop itself halfway. Update it from the host instead." });
+    return res.status(400).json({ error: "Servedash can't update its own container: it would stop itself halfway. Update it from the host instead." });
   }
 
   const risk = classifyRisk(old);
@@ -1186,7 +1186,7 @@ async function handleExecSocket(ws, containerId) {
     return ws.close(1011);
   }
   if (!shell) {
-    wsSend(ws, { type: 'error', message: "No shell available — this image doesn't include bash or sh (common for minimal images like dozzle or portainer)" });
+    wsSend(ws, { type: 'error', message: "No shell available: this image doesn't include bash or sh (common for minimal images like dozzle or portainer)" });
     return ws.close(1008);
   }
 
