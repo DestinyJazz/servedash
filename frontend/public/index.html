@@ -457,6 +457,8 @@ body.map-view .sort-btns,body.map-view #groupBtn{display:none}
   overflow:hidden;box-shadow:var(--shadow);display:none;flex-direction:column;
 }
 .actions-menu-wrap.open .am-menu{display:flex}
+/* Not enough room above (near the top bar): open downwards instead */
+.am-menu.down,.port-dropdown.down{bottom:auto;top:calc(100% + 4px)}
 .am-item{
   display:flex;align-items:center;gap:8px;padding:9px 12px;font-size:.72rem;font-weight:500;
   color:var(--text2);cursor:pointer;transition:background .12s,color .12s;border-bottom:1px solid var(--border);
@@ -485,7 +487,11 @@ body.map-view .sort-btns,body.map-view #groupBtn{display:none}
 .ca+.ca{border-left:1px solid var(--border)}
 
 /* LIST VIEW */
-.list{display:flex;flex-direction:column;gap:1px;background:var(--border);border-radius:var(--r);overflow:hidden;border:1px solid var(--border)}
+/* No overflow:hidden here: it cut off the Actions and port menus, which pop
+   out of a row. The first and last rows carry the rounded corners instead. */
+.list{display:flex;flex-direction:column;gap:1px;background:var(--border);border-radius:var(--r);border:1px solid var(--border)}
+.list>:first-child{border-top-left-radius:calc(var(--r) - 1px);border-top-right-radius:calc(var(--r) - 1px)}
+.list>:last-child{border-bottom-left-radius:calc(var(--r) - 1px);border-bottom-right-radius:calc(var(--r) - 1px)}
 .list-header{
   display:grid;grid-template-columns:2fr 2.5fr 90px 110px 110px 160px;
   gap:12px;padding:9px 16px;

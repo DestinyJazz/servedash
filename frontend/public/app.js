@@ -370,12 +370,26 @@ function portUrl(p) {
   return `${proto}://${window.location.hostname}:${p.PublicPort}`;
 }
 
+// Menus open upwards. In a list row near the top of the screen that would
+// put them under the sticky top bar, so open those downwards instead.
+// (Grid cards clip anything outside them, so they keep opening upwards.)
+function placeMenu(wrap, menuSel) {
+  const menu = wrap.querySelector(menuSel);
+  if (!menu) return;
+  menu.classList.remove('down');
+  if (!wrap.closest('.list-row')) return;
+  const bar = document.querySelector('.topbar');
+  const limit = (bar ? bar.getBoundingClientRect().bottom : 0) + 4;
+  if (menu.getBoundingClientRect().top < limit) menu.classList.add('down');
+}
+
 // Toggle port dropdown (closes all others first)
 function togglePortMenu(el) {
   const isOpen = el.classList.contains('open');
   document.querySelectorAll('.port-menu-wrap.open').forEach(w => w.classList.remove('open'));
   if (!isOpen) {
     el.classList.add('open');
+    placeMenu(el, '.port-dropdown');
     // Close when clicking outside
     setTimeout(() => {
       document.addEventListener('click', function handler(e) {
@@ -393,6 +407,7 @@ function toggleActionsMenu(el) {
   document.querySelectorAll('.actions-menu-wrap.open').forEach(w => w.classList.remove('open'));
   if (!isOpen) {
     el.classList.add('open');
+    placeMenu(el, '.am-menu');
     setTimeout(() => {
       document.addEventListener('click', function handler(e) {
         if (!el.contains(e.target)) {
