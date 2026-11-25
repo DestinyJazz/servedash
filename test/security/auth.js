@@ -9,6 +9,11 @@
 //   sd-sec-ro       :3102  READ_ONLY=true, password read from SERVEDASH_PASSWORD_FILE
 //   sd-sec-badfile         SERVEDASH_PASSWORD_FILE points nowhere (must refuse to start)
 //   sd-sec-nowarn   :3103  no password, HIDE_PASSWORD_WARNING=true
+//   sd-sec-pxsd     :3104  READ_ONLY=true + password, no socket: DOCKER_HOST
+//                          points at sd-sec-proxy, a read-only socket proxy
+//                          (the README example)
+// sd-sec-auth also joins sd-sec-net, where a throwaway container plays a
+// compromised neighbour.
 // The dev instance itself (:3000, no password) covers the default.
 // plus an alpine container to restart and open a terminal in.
 // Everything is removed at the end, pass or fail.
@@ -28,7 +33,15 @@ const C_RO = 'sd-sec-ro';
 const C_BADFILE = 'sd-sec-badfile';
 const C_TARGET = 'sd-sec-target';
 const C_NOWARN = 'sd-sec-nowarn';
-const ALL = [C_AUTH, C_RO, C_BADFILE, C_TARGET, C_NOWARN];
+const C_PROXY = 'sd-sec-proxy';
+const C_PXSD = 'sd-sec-pxsd';
+const P = 'http://localhost:3104';
+const NET_SHARED = 'sd-sec-net';
+const NET_API = 'sd-sec-api';
+// Keep in step with the README's "Read-only with a socket proxy" example.
+const PROXY_IMAGE = 'ghcr.io/tecnativa/docker-socket-proxy:v0.5.0';
+const ALL = [C_AUTH, C_RO, C_BADFILE, C_TARGET, C_NOWARN, C_PROXY, C_PXSD];
+const NETS = [NET_SHARED, NET_API];
 
 const CHROME_CANDIDATES = [
   process.env.CHROME_PATH,
@@ -53,6 +66,18 @@ function cleanup() {
   for (const n of ALL) {
     try { execFileSync('docker', ['rm', '-f', n], { stdio: 'ignore' }); } catch { /* not there */ }
   }
+  for (const n of NETS) {
+    try { execFileSync('docker', ['network', 'rm', n], { stdio: 'ignore' }); } catch { /* not there */ }
+  }
+}
+// Runs fetch() from a throwaway container on `network`, which is what any
+// other container on that network can do. Node's fetch sends no Origin
+// header, like curl. Returns one status (or "ERR ...") per request.
+function fromContainer(network, image, requests) {
+  const script = `(async () => { for (const [m, u] of ${JSON.stringify(requests)}) {
+    try { console.log((await fetch(u, { method: m })).status); } catch (e) { console.log('ERR ' + e.message); }
+  } })()`;
+  return docker('run', '--rm', '--network', network, '--entrypoint', 'node', image, '-e', script).split(/\r?\n/);
 }
 function startedAt(name) {
   return docker('inspect', '-f', '{{.State.StartedAt}}', name);
@@ -108,7 +133,18 @@ function ws(base, container, cookie) {
     '--entrypoint', 'sh', image, '-c', `printf '${PASSWORD}\\n' > /tmp/pw && exec node backend/server.js`);
   docker('run', '-d', '--name', C_BADFILE, '-e', 'SERVEDASH_PASSWORD_FILE=/does/not/exist', image);
   docker('run', '-d', '--name', C_NOWARN, '-p', '3103:3000', ...sock, '-e', 'HIDE_PASSWORD_WARNING=true', image);
-  await Promise.all([waitUp(A), waitUp(R), waitUp(N)]);
+  docker('network', 'create', NET_SHARED);
+  docker('network', 'connect', NET_SHARED, C_AUTH);
+  // The README example: only the proxy has the socket, on an internal
+  // network; Servedash has no socket and reaches Docker only through it.
+  docker('network', 'create', '--internal', NET_API);
+  docker('run', '-d', '--name', C_PROXY, '--network', NET_API, '-v', '/var/run/docker.sock:/var/run/docker.sock:ro',
+    '-e', 'CONTAINERS=1', '-e', 'IMAGES=1', '-e', 'INFO=1', PROXY_IMAGE);
+  docker('create', '--name', C_PXSD, '-p', '3104:3000', '-e', `DOCKER_HOST=tcp://${C_PROXY}:2375`,
+    '-e', 'READ_ONLY=true', '-e', `SERVEDASH_PASSWORD=${PASSWORD}`, image);
+  docker('network', 'connect', NET_API, C_PXSD);
+  docker('start', C_PXSD);
+  await Promise.all([waitUp(A), waitUp(R), waitUp(N), waitUp(P)]);
 
   const browser = await chromium.launch({ executablePath: chromePath, headless: true });
   try {
@@ -162,6 +198,18 @@ function ws(base, container, cookie) {
     r = await fetch(`${A}/api/logout`, { method: 'POST', headers: { Cookie: cookie } });
     r = await fetch(`${A}/api/containers`, { headers: { Cookie: cookie } });
     check('after logout the old cookie is 401', r.status === 401, `status ${r.status}`);
+
+    // ── A compromised container on the same network ─────────
+    // It skips any reverse proxy and sets whatever headers it likes, so
+    // only the password stops it.
+    const beforeLat = startedAt(C_TARGET);
+    const lat = fromContainer(NET_SHARED, image, [
+      ['GET', `http://${C_AUTH}:3000/api/containers`],
+      ['POST', `http://${C_AUTH}:3000/api/containers/${C_TARGET}/restart`],
+    ]);
+    check('container on the same network, no session: listing is 401', lat[0] === '401', lat[0]);
+    check('container on the same network, no session: restart is 401', lat[1] === '401', lat[1]);
+    check('...and nothing restarted', startedAt(C_TARGET) === beforeLat);
 
     // ── In a real browser ────────────────────────────────────
     const page = await browser.newPage();
@@ -234,6 +282,39 @@ function ws(base, container, cookie) {
       return { open: panel.classList.contains('open'), visible };
     });
     check('read-only map panel: only Open and Logs', roMap.open && roMap.visible.join() === 'Open,Logs', JSON.stringify(roMap));
+
+    // ── DOCKER_HOST + read-only socket proxy ─────────────────
+    check('DOCKER_HOST: startup log names the proxy', new RegExp(`Docker:\\s+tcp://${C_PROXY}:2375`).test(docker('logs', C_PXSD)));
+    check('DOCKER_HOST: no Docker socket inside Servedash',
+      !docker('inspect', '-f', '{{range .Mounts}}{{.Destination}} {{end}}', C_PXSD).includes('docker.sock'));
+    const px = await login(P);
+    const pc = { Cookie: px.cookie };
+    r = await fetch(`${P}/api/containers`, { headers: pc });
+    const pxList = r.status === 200 ? await r.json() : [];
+    const pxTarget = pxList.find((c) => c.name === C_TARGET);
+    check('through the proxy: containers listed', r.status === 200 && !!pxTarget, `status ${r.status}`);
+    check('through the proxy: stats come through', !!pxTarget && !!pxTarget.stats && pxTarget.stats.memUsage > 0,
+      JSON.stringify(pxTarget && pxTarget.stats));
+    r = await fetch(`${P}/api/info`, { headers: pc });
+    check('through the proxy: host info', r.status === 200 && !!(await r.json()).dockerVersion, `status ${r.status}`);
+    r = await fetch(`${P}/api/containers/${C_TARGET}/logs?tail=10`, { headers: pc });
+    check('through the proxy: logs', r.status === 200 && Array.isArray((await r.json()).logs), `status ${r.status}`);
+    const pac = new AbortController();
+    r = await fetch(`${P}/api/containers/${C_TARGET}/logs/stream?tail=1`, { headers: pc, signal: pac.signal });
+    check('through the proxy: live logs', r.status === 200 && /event-stream/.test(r.headers.get('content-type') || ''), `status ${r.status}`);
+    pac.abort();
+    r = await fetch(`${P}/api/updates`, { headers: pc });
+    const pxUpd = r.status === 200 ? ((await r.json()).updates || {})[C_TARGET] : null;
+    check('through the proxy: image update check reads the local image', !!pxUpd && ['current', 'update'].includes(pxUpd.status),
+      JSON.stringify(pxUpd));
+    // The point of the example: even code running inside Servedash can't
+    // write through this proxy.
+    const pxWrite = fromContainer(NET_API, image, [
+      ['POST', `http://${C_PROXY}:2375/containers/create`],
+      ['POST', `http://${C_PROXY}:2375/containers/${C_TARGET}/exec`],
+      ['POST', `http://${C_PROXY}:2375/containers/${C_TARGET}/restart`],
+    ]);
+    check('the proxy refuses create, exec and restart', pxWrite.slice(0, 3).every((x) => x === '403'), pxWrite.join(','));
 
     // ── No password (the default) ────────────────────────────
     // Must keep working exactly as before: no login, everything allowed.

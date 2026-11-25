@@ -128,6 +128,7 @@ All optional, set via environment variables in `docker-compose.yml`:
 | `SERVEDASH_PASSWORD_FILE` | (none) | Read the password from a file instead (e.g. a Docker secret) |
 | `READ_ONLY` | `false` | `true` turns off start/stop, the terminal and image updates |
 | `HIDE_PASSWORD_WARNING` | `false` | `true` hides the "No password" badge when you run without a password on purpose |
+| `DOCKER_HOST` | (none) | Talk to Docker here instead of the mounted socket, e.g. `tcp://socket-proxy:2375`. See [Read-only with a socket proxy](#read-only-with-a-socket-proxy) |
 
 To keep your drag order across restarts, mount a volume at `/app-data`:
 
@@ -138,7 +139,7 @@ volumes:
 
 ## Password and read-only mode
 
-A password is optional. Without one, Servedash works as before, but anyone who can reach the Servedash port can open a terminal in your containers, which is the same as root on the host. The page shows a yellow "No password" badge to remind you. If you run without a password on purpose (for example behind a proxy that already asks for a login), set `HIDE_PASSWORD_WARNING=true` to hide it.
+A password is optional. Without one, Servedash works as before, but anyone who can reach the Servedash port can open a terminal in your containers, which is the same as root on the host. The page shows a yellow "No password" badge to remind you. If you run without a password on purpose, set `HIDE_PASSWORD_WARNING=true` to hide it. Only do that when nothing else can reach the port. A login on your reverse proxy doesn't cover other containers on the same Docker network: they connect to `servedash:3000` directly and never pass through the proxy. **If Servedash shares a network with other containers (for example your reverse proxy's network), set a password.**
 
 Set a password in `docker-compose.yml`:
 
@@ -155,6 +156,54 @@ If you only want to watch your containers, add `READ_ONLY=true`. Start, stop, re
 
 Behind a reverse proxy, the login limit counts the proxy as one address, so it applies to everyone at once.
 
+### Read-only with a socket proxy
+
+`READ_ONLY=true` is enforced by Servedash's own code. If someone ever found a way to run code inside Servedash, they would have the Docker socket and could skip that check. To make Docker itself refuse, give Servedash a socket proxy that only allows reading, instead of the socket:
+
+```yaml
+services:
+  socket-proxy:
+    image: ghcr.io/tecnativa/docker-socket-proxy:v0.5.0
+    restart: unless-stopped
+    environment:
+      - CONTAINERS=1   # list, inspect, stats, logs
+      - IMAGES=1       # image update checks
+      - INFO=1         # host info
+      # POST stays off: nothing can be started, stopped, created or removed
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - docker-api
+
+  servedash:
+    image: ghcr.io/destinyjazz/servedash:latest
+    restart: unless-stopped
+    depends_on:
+      - socket-proxy
+    ports:
+      - "3000:3000"
+    environment:
+      - DOCKER_HOST=tcp://socket-proxy:2375
+      - READ_ONLY=true
+      - SERVEDASH_PASSWORD=choose-a-long-password
+    volumes:
+      - servedash-data:/app-data
+    networks:
+      - docker-api
+      - default
+
+networks:
+  docker-api:
+    internal: true
+
+volumes:
+  servedash-data:
+```
+
+- This only makes sense together with `READ_ONLY=true`. Start/stop, the terminal and one-click updates need write access, and anything allowed to create containers can create one that mounts the host's root folder. A proxy that allows that protects nothing, so if you want those features, mount the socket as usual.
+- Keep the proxy on its own `internal` network like above. It has no password: anything that can reach port 2375 can use it.
+- Live logs of a container that prints nothing for 10 minutes stop there (the proxy's idle timeout). Click Follow again.
+
 ## Change the port
 
 ```bash
@@ -169,7 +218,11 @@ docker compose -f docker-compose.dev.yml up -d --build
 
 ## Security
 
-Servedash mounts the Docker socket read-write. The built-in terminal (`docker exec`) and one-click image updates (pull/stop/create/remove) need it, and that access is the same as root on the host. Don't expose Servedash to the internet. Keep it on your local network, set a password (see above), or put it behind a reverse proxy with authentication.
+Servedash mounts the Docker socket read-write. The built-in terminal (`docker exec`) and one-click image updates (pull/stop/create/remove) need it, and that access is the same as root on the host. Don't expose Servedash to the internet. Keep it on your local network, set a password (see above), or put it behind a reverse proxy with authentication. To limit what Servedash itself can do, see [Read-only with a socket proxy](#read-only-with-a-socket-proxy).
+
+Ports that Docker publishes skip the rules you add with UFW or iptables, so `"3000:3000"` can be reached from every network the host is on, whatever UFW says. To limit it, bind one address: `"127.0.0.1:3000:3000"` if only a reverse proxy running on the host itself needs it, or your VPN address (for example a Tailscale IP). A reverse proxy running in a container doesn't need a published port at all (but see the note on shared networks above).
+
+Servedash only connects out to check for image updates, and only to `auth.docker.io`, `registry-1.docker.io`, `ghcr.io` and `lscr.io` over HTTPS. If you filter outgoing traffic, allow those four. With `UPDATE_CHECK_INTERVAL=0` and no click on the check button, it doesn't connect out at all. One-click updates pull images through the Docker daemon on the host, not through Servedash.
 
 Since 1.3.3, Servedash only accepts actions and terminal connections from its own page. A website open in another tab can't stop your containers or open a shell through Servedash. Labels are treated as untrusted too, because an image can set them in its Dockerfile, so a label can't put scripts into the page.
 
@@ -305,6 +358,7 @@ Servedash 可以检查容器是否有新版镜像。有的话，卡片上会显�
 | `SERVEDASH_PASSWORD_FILE` | （无） | 从文件读取密码（例如 Docker secret） |
 | `READ_ONLY` | `false` | `true` 会关掉启动/停止、终端和镜像更新 |
 | `HIDE_PASSWORD_WARNING` | `false` | `true` 会隐藏 "No password" 标记，适合刻意不设密码的情况 |
+| `DOCKER_HOST` | （无） | 改连这个地址，而不是挂载进来的 socket，例如 `tcp://socket-proxy:2375`。见「只读模式加 socket proxy」 |
 
 要让拖拽顺序在重启后保留，挂载一个卷到 `/app-data`：
 
@@ -315,7 +369,7 @@ volumes:
 
 ## 密码和只读模式
 
-密码是可选的。不设密码时，Servedash 和以前一样能用，但任何能连到 Servedash 端口的人都能打开容器的终端，等于拿到宿主机的 root。页面上会显示黄色的 "No password" 标记提醒你。如果你是刻意不设密码（例如反向代理已经要求登录），可以设 `HIDE_PASSWORD_WARNING=true` 把它隐藏。
+密码是可选的。不设密码时，Servedash 和以前一样能用，但任何能连到 Servedash 端口的人都能打开容器的终端，等于拿到宿主机的 root。页面上会显示黄色的 "No password" 标记提醒你。如果你是刻意不设密码，可以设 `HIDE_PASSWORD_WARNING=true` 把它隐藏。但只有在没有其他东西连得到这个端口时才这样做。反向代理上的登录管不到同一个 Docker 网络里的其他容器：它们直接连 `servedash:3000`，根本不经过代理。**如果 Servedash 和其他容器共用网络（例如反向代理的网络），一定要设密码。**
 
 在 `docker-compose.yml` 里设置密码：
 
@@ -332,6 +386,54 @@ environment:
 
 放在反向代理后面时，登录次数限制会把代理当成同一个地址，也就是对所有人一起计算。
 
+### 只读模式加 socket proxy
+
+`READ_ONLY=true` 是由 Servedash 自己的代码执行的。万一有人找到办法在 Servedash 里执行代码，他手上就有 Docker socket，可以绕过这个检查。要让 Docker 那一层也拒绝，就不要把 socket 直接交给 Servedash，改成给它一个只允许读取的 socket proxy：
+
+```yaml
+services:
+  socket-proxy:
+    image: ghcr.io/tecnativa/docker-socket-proxy:v0.5.0
+    restart: unless-stopped
+    environment:
+      - CONTAINERS=1   # list, inspect, stats, logs
+      - IMAGES=1       # image update checks
+      - INFO=1         # host info
+      # POST stays off: nothing can be started, stopped, created or removed
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - docker-api
+
+  servedash:
+    image: ghcr.io/destinyjazz/servedash:latest
+    restart: unless-stopped
+    depends_on:
+      - socket-proxy
+    ports:
+      - "3000:3000"
+    environment:
+      - DOCKER_HOST=tcp://socket-proxy:2375
+      - READ_ONLY=true
+      - SERVEDASH_PASSWORD=设一个够长的密码
+    volumes:
+      - servedash-data:/app-data
+    networks:
+      - docker-api
+      - default
+
+networks:
+  docker-api:
+    internal: true
+
+volumes:
+  servedash-data:
+```
+
+- 这只有和 `READ_ONLY=true` 一起用才有意义。启动/停止、终端和一键更新都需要写入权限，而能创建容器，就能创建一个挂载宿主机根目录的容器。允许这些操作的 proxy 什么也保护不了，所以想用这些功能，就照平常一样挂载 socket。
+- 像上面一样，把 proxy 放在它自己的 `internal` 网络里。它没有密码，任何连得到 2375 端口的东西都能用它。
+- 跟随一个 10 分钟都没有输出的容器时，live logs 会在那时停止（proxy 的闲置超时），再点一次 Follow 就好。
+
 ## 修改端口
 
 ```bash
@@ -346,7 +448,11 @@ docker compose -f docker-compose.dev.yml up -d --build
 
 ## 安全说明
 
-Servedash 以读写方式挂载 Docker socket。内置终端（`docker exec`）和一键镜像更新（pull/stop/create/remove）都需要这个权限，而它等同于宿主机的 root 权限。不要把 Servedash 暴露在公网上，放在内网里、设置密码（见上面），或者放在带认证的反向代理后面。
+Servedash 以读写方式挂载 Docker socket。内置终端（`docker exec`）和一键镜像更新（pull/stop/create/remove）都需要这个权限，而它等同于宿主机的 root 权限。不要把 Servedash 暴露在公网上，放在内网里、设置密码（见上面），或者放在带认证的反向代理后面。想限制 Servedash 自己能做的事，见「只读模式加 socket proxy」。
+
+Docker 发布的端口会绕过你用 UFW 或 iptables 加的规则，所以不管 UFW 怎么设，`"3000:3000"` 在宿主机所在的每个网络都连得到。要限制的话，绑定一个地址：只有宿主机上的反向代理需要连时用 `"127.0.0.1:3000:3000"`，或者用你的 VPN 地址（例如 Tailscale IP）。在容器里跑的反向代理根本不需要发布端口（但请看上面关于共用网络的说明）。
+
+Servedash 只有在检查镜像更新时才会往外连，而且只连 `auth.docker.io`、`registry-1.docker.io`、`ghcr.io`、`lscr.io` 这四个，全部走 HTTPS。如果你有管控出网流量，放行这四个就好。`UPDATE_CHECK_INTERVAL=0` 而且不按检查按钮时，它完全不会往外连。一键更新拉镜像是由宿主机上的 Docker daemon 去拉，不是 Servedash。
 
 从 1.3.3 起，Servedash 只接受来自它自己页面的操作和终端连接。在其他分页打开的网站，没办法通过 Servedash 停掉你的容器或打开 shell。label 也一律视为不可信，因为镜像可以在 Dockerfile 里设置 label，所以 label 没办法把脚本放进页面。
 

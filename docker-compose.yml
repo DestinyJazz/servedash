@@ -4,6 +4,9 @@ services:
     container_name: servedash
     restart: unless-stopped
     ports:
+      # Docker publishes this on every network the host is on, past any
+      # UFW / iptables rules. To limit it, bind one address, for example
+      # "127.0.0.1:3000:3000" or your VPN address.
       - "3000:3000"
     volumes:
       # Docker socket, read-write. Required for container discovery, the
@@ -21,7 +24,9 @@ services:
       # Require a password (recommended). Without one, anyone who can reach
       # this port can open a terminal in your containers.
       # - SERVEDASH_PASSWORD=choose-a-long-password
-      # No password on purpose (e.g. your proxy asks for a login)? Hide the page warning.
+      # No password on purpose? Hide the page warning. Only when nothing else
+      # can reach this port: containers sharing a network with Servedash skip
+      # your reverse proxy's login, so set a password in that case.
       # - HIDE_PASSWORD_WARNING=true
       # Watch only: turn off start/stop, the terminal and updates.
       # - READ_ONLY=true

@@ -13,7 +13,11 @@ const VERSION = '1.4.0';
 const app = express();
 // Don't announce the framework in every response (X-Powered-By: Express).
 app.disable('x-powered-by');
-const docker = new Docker({ socketPath: '/var/run/docker.sock' });
+// The mounted socket by default. With DOCKER_HOST set (for example
+// tcp://socket-proxy:2375), dockerode connects there instead, so Servedash
+// can sit behind a Docker socket proxy that only allows what it should do.
+const DOCKER_ENDPOINT = process.env.DOCKER_HOST || '/var/run/docker.sock';
+const docker = process.env.DOCKER_HOST ? new Docker() : new Docker({ socketPath: '/var/run/docker.sock' });
 
 // Persistent data directory (mount a volume here to keep order across restarts)
 const DATA_DIR = process.env.DATA_DIR || '/app-data';
@@ -61,7 +65,9 @@ const REGISTRIES = {
   },
   'lscr.io': {
     host: 'lscr.io',
-    tokenUrl: (repo) => `https://lscr.io/token?service=lscr.io&scope=repository:${repo}:pull`,
+    // lscr.io serves the images but hands out no tokens of its own any more
+    // (/token is 404); its 401 points at GHCR's token service instead.
+    tokenUrl: (repo) => `https://ghcr.io/token?service=ghcr.io&scope=repository:${repo}:pull`,
   },
 };
 
@@ -1306,6 +1312,7 @@ server.listen(PORT, () => {
   console.log(`  Refresh interval:      ${REFRESH_INTERVAL > 0 ? REFRESH_INTERVAL + 's' : 'off (manual)'}`);
   console.log(`  Update check interval: ${UPDATE_CHECK_INTERVAL > 0 ? UPDATE_CHECK_INTERVAL + 'm' : 'off (manual)'}`);
   console.log(`  Data dir:              ${DATA_DIR}`);
+  console.log(`  Docker:                ${DOCKER_ENDPOINT}`);
   console.log(`  Password:              ${AUTH_ENABLED ? 'on' : HIDE_PASSWORD_WARNING ? 'OFF (page warning hidden)' : 'OFF'}`);
   console.log(`  Read-only:             ${READ_ONLY ? 'on' : 'off'}`);
   console.log(`  ────────────────────────────`);
