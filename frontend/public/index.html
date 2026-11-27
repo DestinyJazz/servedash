@@ -492,6 +492,10 @@ body.map-view .sort-btns,body.map-view #groupBtn{display:none}
 .list{display:flex;flex-direction:column;gap:1px;background:var(--border);border-radius:var(--r);border:1px solid var(--border)}
 .list>:first-child{border-top-left-radius:calc(var(--r) - 1px);border-top-right-radius:calc(var(--r) - 1px)}
 .list>:last-child{border-bottom-left-radius:calc(var(--r) - 1px);border-bottom-right-radius:calc(var(--r) - 1px)}
+/* Each row's entry animation gives it its own layer, so later rows paint over
+   a menu that opens downwards. Lift the row whose menu is open (still under
+   the top bar, z-index 100). */
+.list-row:has(.actions-menu-wrap.open),.list-row:has(.port-menu-wrap.open){position:relative;z-index:60}
 .list-header{
   display:grid;grid-template-columns:2fr 2.5fr 90px 110px 110px 160px;
   gap:12px;padding:9px 16px;

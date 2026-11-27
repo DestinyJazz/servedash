@@ -573,8 +573,21 @@ function renderGroups(items) {
     if (!byKey.has(k)) byKey.set(k, []);
     byKey.get(k).push(c);
   });
-  const keys = [...byKey.keys()].filter(k => k).sort((a, b) => a.localeCompare(b));
-  if (byKey.has('')) keys.push('');
+  // The groups follow the sort too, not just the containers inside them
+  // (with one container per project, sorting inside groups changes nothing):
+  // - Uptime / Updates: items are already sorted and the Map keeps the order
+  //   each project first appears in, so a group sits where its first
+  //   container would.
+  // - Name: by project name, reversed for Z-A. Manual order: A-Z (dragging
+  //   only reorders inside a group). Standalone goes last in both.
+  let keys;
+  if (sortMode === 'uptime' || sortMode === 'update') {
+    keys = [...byKey.keys()];
+  } else {
+    keys = [...byKey.keys()].filter(k => k).sort((a, b) => a.localeCompare(b));
+    if (sortMode === 'name' && nameDir === 'desc') keys.reverse();
+    if (byKey.has('')) keys.push('');
+  }
   return keys.map((k, i) => {
     const members = byKey.get(k);
     const body = viewMode === 'grid' ? renderGrid(members) : renderList(members, i === 0);
