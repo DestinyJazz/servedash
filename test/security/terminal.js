@@ -175,8 +175,12 @@ async function canOpen(container) {
       many.filter((x) => x.state === 'open').length === CAP && many.some((x) => x.state === 'http 429'), many.map((x) => x.state).join());
     many.forEach((x) => x.ws.terminate());
     check('dropping all of them ends every shell', await until(() => procs(C_ASH).length === 0), procs(C_ASH).join(' | '));
-    r = await canOpen(C_ASH);
-    check('...and frees the slots', r.ok, r.state);
+    await sleep(1500);   // as above
+    const again = await Promise.all(Array.from({ length: CAP }, () => terminal(C_ASH).ready));
+    check('...and frees every slot', again.every((x) => x.state === 'open'), again.map((x) => x.state).join());
+    again.forEach((x) => x.ws.terminate());
+    await until(() => procs(C_ASH).length === 0);
+    await sleep(1500);
 
     // The container goes away, or can't be reached, while terminals are open
     for (const [what, act, undo] of [['killed', 'kill', 'start'], ['paused', 'pause', 'unpause']]) {
