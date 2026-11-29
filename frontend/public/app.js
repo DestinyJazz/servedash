@@ -1023,6 +1023,7 @@ function closeTerminal() {
 }
 
 function openTerminal(id, name) {
+  closeTerminal();   // one at a time: a forgotten one would keep its slot on the server
   document.getElementById('termName').textContent = name;
   document.getElementById('termId').textContent = id.slice(0, 12);
   document.getElementById('termOverlay').classList.add('open');
@@ -1040,6 +1041,9 @@ function openTerminal(id, name) {
   term.loadAddon(fitAddon);
   term.open(document.getElementById('termContainer'));
   fitAddon.fit();
+  // Otherwise the focus stays on the Term button: typing goes nowhere, and
+  // Space or Enter presses the button again.
+  term.focus();
 
   const sendResize = () => {
     if (termWs && termWs.readyState === WebSocket.OPEN) {
@@ -1048,12 +1052,23 @@ function openTerminal(id, name) {
   };
 
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  termWs = new WebSocket(`${proto}://${location.host}/ws/exec/${id}`);
+  const ws = new WebSocket(`${proto}://${location.host}/ws/exec/${id}`);
+  termWs = ws;
+  // A closing socket can still deliver events. Ignore them once another
+  // terminal has taken over, or they'd show up in that one.
+  const current = () => termWs === ws;
   // The server sends an error frame and then closes the socket, so onclose
   // must not overwrite the error with a generic "Disconnected".
   let failed = false;
-  termWs.onopen = () => { statusEl.textContent = 'Connected'; sendResize(); };
-  termWs.onmessage = (ev) => {
+  const typedEarly = [];   // keys pressed before the connection is up
+  ws.onopen = () => {
+    if (!current()) return;
+    statusEl.textContent = 'Connected';
+    sendResize();
+    typedEarly.forEach((frame) => ws.send(frame));
+  };
+  ws.onmessage = (ev) => {
+    if (!current()) return;
     const msg = JSON.parse(ev.data);
     if (msg.type === 'data') term.write(b64ToBytes(msg.data));
     else if (msg.type === 'error') {
@@ -1063,13 +1078,13 @@ function openTerminal(id, name) {
       term.write(`\x1b[31m${msg.message}\x1b[0m\r\n`);
     }
   };
-  termWs.onclose = () => { if (!failed) statusEl.textContent = 'Disconnected'; };
-  termWs.onerror = () => { failed = true; statusEl.className = 'term-status err'; statusEl.textContent = 'Connection error'; };
+  ws.onclose = () => { if (current() && !failed) statusEl.textContent = 'Disconnected'; };
+  ws.onerror = () => { if (!current()) return; failed = true; statusEl.className = 'term-status err'; statusEl.textContent = 'Connection error'; };
 
   term.onData((data) => {
-    if (termWs && termWs.readyState === WebSocket.OPEN) {
-      termWs.send(JSON.stringify({ type: 'data', data: bytesToB64(new TextEncoder().encode(data)) }));
-    }
+    const frame = JSON.stringify({ type: 'data', data: bytesToB64(new TextEncoder().encode(data)) });
+    if (ws.readyState === WebSocket.OPEN) ws.send(frame);
+    else if (ws.readyState === WebSocket.CONNECTING) typedEarly.push(frame);
   });
 
   termResizeObserver = new ResizeObserver(() => { fitAddon.fit(); sendResize(); });

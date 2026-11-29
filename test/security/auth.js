@@ -293,7 +293,9 @@ function ws(base, container, cookie) {
     const pxList = r.status === 200 ? await r.json() : [];
     const pxTarget = pxList.find((c) => c.name === C_TARGET);
     check('through the proxy: containers listed', r.status === 200 && !!pxTarget, `status ${r.status}`);
-    check('through the proxy: stats come through', !!pxTarget && !!pxTarget.stats && pxTarget.stats.memUsage > 0,
+    // Not memUsage: a sleeping container uses about 0.5 MB, which can round to 0.
+    // memLimit is only 0 when the stats could not be read.
+    check('through the proxy: stats come through', !!pxTarget && !!pxTarget.stats && pxTarget.stats.memLimit > 0,
       JSON.stringify(pxTarget && pxTarget.stats));
     r = await fetch(`${P}/api/info`, { headers: pc });
     check('through the proxy: host info', r.status === 200 && !!(await r.json()).dockerVersion, `status ${r.status}`);

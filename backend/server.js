@@ -1200,11 +1200,118 @@ function wsSend(ws, msg) {
   if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
 }
 
-const execStreams = new Map(); // ws -> exec duplex stream, for cleanup on disconnect
-const EXEC_MAX = 10;           // open terminals at once
-let pendingExec = 0;           // accepted, still probing for a shell
+const EXEC_MAX = 10;                // open terminals at once
+let openTerminals = 0;              // each keeps its slot until its shell is gone
+const EARLY_INPUT_MAX = 64 * 1024;  // typed before the shell is up
+const TERMINAL_PING_MS = 30000;
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Rejects if the promise takes longer than ms. Cleanup must always finish, or
+// the terminal never gives its slot back.
+function withTimeout(promise, ms, what) {
+  let timer;
+  const limit = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} took longer than ${ms / 1000}s`)), ms);
+  });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+}
+
+// Docker has no "stop this exec", and closing its stream leaves the shell
+// running in the container. So the shell starts through this wrapper, which
+// prints its PID (as seen inside the container) and then becomes the shell:
+// exec keeps the PID.
+const SHELL_WRAPPER = 'echo "servedash-shell-pid=$$"; exec "$0"';
+const SHELL_PID_RE = /servedash-shell-pid=(\d{1,10})\r?\n/;
+
+// Takes the PID line out of the output, so it never shows in the terminal.
+// It isn't always first: bash can print a warning (about the locale, say)
+// before it. Holds the output back only until the line arrives.
+function shellOutput(onPid, onData) {
+  let held = Buffer.alloc(0);
+  let found = false;
+  const release = (pid, data) => {
+    found = true;
+    held = null;
+    onPid(pid);
+    if (data.length) onData(data);
+  };
+  return {
+    write(chunk) {
+      if (found) return onData(chunk);
+      held = Buffer.concat([held, chunk]);
+      const m = SHELL_PID_RE.exec(held.toString('latin1'));   // latin1: one char per byte
+      if (m) {
+        release(Number(m[1]), Buffer.concat([held.subarray(0, m.index), held.subarray(m.index + m[0].length)]));
+      } else if (held.length > 4096) {
+        release(null, held);
+      }
+    },
+    // Ended without a PID line: show what there is, it's probably an error
+    end() { if (!found) release(null, held); },
+  };
+}
+
+// Ends the shell the way closing a terminal window does: a hangup, which the
+// kernel also sends to the command running in it (nohup jobs keep going). A
+// shell that ignores the hangup is killed. Only signals while this exec is
+// still running, so the PID can't belong to another process by then. The PID
+// comes from the container, so it's only ever used as a number, and only
+// inside that container. Never 0 or 1 (kill's own group, the main process).
+async function endShell(container, shell, exec, pid) {
+  const running = async () => (await exec.inspect()).Running;
+  if (!(await running())) return;
+  if (!pid || pid < 2) throw new Error('its PID is unknown');
+  for (const signal of ['HUP', 'KILL']) {
+    const kill = await container.exec({ Cmd: [shell, '-c', `kill -${signal} ${pid}`] });
+    const out = await kill.start({ Detach: true });
+    if (out && out.resume) out.resume();
+    for (let i = 0; i < 10; i++) {
+      await sleep(100);
+      if (!(await running())) return;
+    }
+  }
+  throw new Error('it is still running after being killed');
+}
+
+// Resolves once the terminal is closed and its shell is gone; until then it
+// holds one of the EXEC_MAX slots.
 async function handleExecSocket(ws, containerId) {
+  // Listen before the first await. The browser can disconnect at any point
+  // below, and a close that nobody is listening for is missed for good.
+  const isOpen = () => ws.readyState === ws.OPEN;
+  const closed = new Promise((resolve) => ws.once('close', resolve));
+  ws.on('error', () => {});   // a broken frame: ws closes the connection by itself
+
+  let exec = null;
+  let stream = null;
+  let ready = false;          // the shell is running, so it can take input
+  let size = null;
+  let early = [];
+  let earlyBytes = 0;
+  const applySize = () => { if (size) exec.resize(size).catch(() => {}); };
+
+  // What the page sends before the shell is up (its size, the first keys) is
+  // kept until it is. Messages can be anything, so check them: an exception
+  // thrown in here would take the whole server down.
+  ws.on('message', (raw) => {
+    let msg;
+    try { msg = JSON.parse(raw); } catch { return; }
+    if (!msg) return;
+    if (msg.type === 'data' && typeof msg.data === 'string') {
+      const data = Buffer.from(msg.data, 'base64');
+      if (ready) {
+        if (stream.writable) stream.write(data);
+      } else if (earlyBytes + data.length <= EARLY_INPUT_MAX) {
+        early.push(data);
+        earlyBytes += data.length;
+      }
+    } else if (msg.type === 'resize' && [msg.cols, msg.rows].every((n) => Number.isInteger(n) && n > 0 && n <= 1000)) {
+      size = { h: msg.rows, w: msg.cols };
+      if (ready) applySize();
+    }
+  });
+
   const container = docker.getContainer(containerId);
   let info;
   try {
@@ -1217,10 +1324,11 @@ async function handleExecSocket(ws, containerId) {
     wsSend(ws, { type: 'error', message: 'Container is not running' });
     return ws.close(1008);
   }
+  if (!isOpen()) return;
 
   let shell;
   try {
-    shell = await detectShell(container);
+    shell = await withTimeout(detectShell(container), 10000, 'Looking for a shell');
   } catch (e) {
     wsSend(ws, { type: 'error', message: `Could not probe container: ${e.message}` });
     return ws.close(1011);
@@ -1229,35 +1337,44 @@ async function handleExecSocket(ws, containerId) {
     wsSend(ws, { type: 'error', message: "No shell available: this image doesn't include bash or sh (common for minimal images like dozzle or portainer)" });
     return ws.close(1008);
   }
+  if (!isOpen()) return;
 
-  const exec = await container.exec({
-    Cmd: [shell],
+  exec = await container.exec({
+    Cmd: [shell, '-c', SHELL_WRAPPER, shell],
     AttachStdin: true,
     AttachStdout: true,
     AttachStderr: true,
     Tty: true,
   });
-  const stream = await exec.start({ hijack: true, stdin: true, Tty: true });
-  execStreams.set(ws, stream);
+  if (!isOpen()) return;   // created but not started, so nothing is running
+  stream = await exec.start({ hijack: true, stdin: true, Tty: true });
 
-  stream.on('data', (chunk) => wsSend(ws, { type: 'data', data: chunk.toString('base64') }));
-  stream.on('error', () => ws.close(1011));
-  stream.on('close', () => ws.close(1000));
-
-  ws.on('message', (raw) => {
-    let msg;
-    try { msg = JSON.parse(raw); } catch { return; }
-    if (msg.type === 'data') {
-      stream.write(Buffer.from(msg.data, 'base64'));
-    } else if (msg.type === 'resize') {
-      exec.resize({ h: msg.rows, w: msg.cols }).catch(() => {});
-    }
+  // From here on a shell is running: always wait for the close and end it,
+  // even if the browser is already gone.
+  const started = new Promise((resolve) => {
+    const output = shellOutput((pid) => {
+      ready = true;
+      applySize();
+      for (const data of early) stream.write(data);
+      early = [];
+      resolve(pid);
+    }, (data) => wsSend(ws, { type: 'data', data: data.toString('base64') }));
+    stream.on('data', (chunk) => output.write(chunk));
+    stream.on('error', () => { output.end(); ws.close(1011); });
+    stream.on('close', () => { output.end(); ws.close(1000); });
   });
 
-  ws.on('close', () => {
-    const s = execStreams.get(ws);
-    if (s) { s.end(); s.destroy && s.destroy(); execStreams.delete(ws); }
-  });
+  await closed;
+  try {
+    const pid = await withTimeout(started, 5000, 'Starting the shell');
+    await withTimeout(endShell(container, shell, exec, pid), 10000, 'Ending the shell');
+  } catch (e) {
+    // Gone or stopped containers (404, 409) took the shell with them. A paused
+    // one (also 409) keeps it, so say so.
+    if (e.statusCode !== 404) console.warn(`Terminal closed, but its shell in ${info.Name.replace(/^\//, '')} may still be running: ${e.message}`);
+  } finally {
+    stream.destroy();
+  }
 }
 
 const PORT = process.env.PORT || 3000;
@@ -1286,7 +1403,7 @@ server.on('upgrade', (req, socket, head) => {
     return socket.destroy();
   }
   // Each terminal runs an exec process in a container; don't let them pile up.
-  if (execStreams.size + pendingExec >= EXEC_MAX) {
+  if (openTerminals >= EXEC_MAX) {
     socket.write('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\n\r\n');
     return socket.destroy();
   }
@@ -1296,12 +1413,25 @@ server.on('upgrade', (req, socket, head) => {
   });
 });
 
+// A connection can die without closing (laptop asleep, Wi-Fi gone), and would
+// then hold its slot and its shell for good. Browsers answer pings by
+// themselves, so one that hasn't answered the last ping is gone.
+const unanswered = new WeakSet();
+setInterval(() => {
+  for (const ws of wss.clients) {
+    if (unanswered.has(ws)) { ws.terminate(); continue; }
+    unanswered.add(ws);
+    ws.ping();
+  }
+}, TERMINAL_PING_MS).unref();
+
 wss.on('connection', (ws, req, containerId) => {
-  pendingExec++;
+  openTerminals++;
+  ws.on('pong', () => unanswered.delete(ws));
   handleExecSocket(ws, containerId).catch((e) => {
     wsSend(ws, { type: 'error', message: e.message });
     ws.close(1011);
-  }).finally(() => { pendingExec--; });
+  }).finally(() => { openTerminals--; });
 });
 
 server.listen(PORT, () => {

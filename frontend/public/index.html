@@ -497,13 +497,13 @@ body.map-view .sort-btns,body.map-view #groupBtn{display:none}
    the top bar, z-index 100). */
 .list-row:has(.actions-menu-wrap.open),.list-row:has(.port-menu-wrap.open){position:relative;z-index:60}
 .list-header{
-  display:grid;grid-template-columns:2fr 2.5fr 90px 110px 110px 160px;
+  display:grid;grid-template-columns:2fr 2.5fr 90px 62px 68px 250px;
   gap:12px;padding:9px 16px;
   background:var(--surface2);
   font-size:.66rem;font-weight:600;color:var(--text3);text-transform:uppercase;letter-spacing:.06em;
 }
 .list-row{
-  display:grid;grid-template-columns:2fr 2.5fr 90px 110px 110px 160px;
+  display:grid;grid-template-columns:2fr 2.5fr 90px 62px 68px 250px;
   gap:12px;padding:11px 16px;align-items:center;
   background:var(--surface);transition:background .15s;
   animation:up .2s ease both;
@@ -525,7 +525,11 @@ body.map-view .sort-btns,body.map-view #groupBtn{display:none}
 .list-cname{font-size:.82rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .list-image{font-size:.68rem;color:var(--text2);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .list-stat{font-size:.78rem;font-weight:600;font-family:var(--mono)}
+/* The four buttons need about 247px; in a narrower column they run into the
+   memory figure. With several ports, Open sits in a wrapper: stretch it too. */
 .list-actions{display:flex;gap:4px;justify-content:flex-end}
+.list-actions .port-menu-wrap{display:flex;flex:none}
+.list-actions .actions-menu-wrap{flex:none}
 .la{
   padding:4px 8px;border-radius:5px;border:1px solid var(--border);
   font-size:.68rem;font-weight:500;color:var(--text2);background:var(--surface);
