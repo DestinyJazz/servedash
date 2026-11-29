@@ -158,7 +158,7 @@ Behind a reverse proxy, the login limit counts the proxy as one address, so it a
 
 ### Read-only with a socket proxy
 
-`READ_ONLY=true` is enforced by Servedash's own code. If someone ever found a way to run code inside Servedash, they would have the Docker socket and could skip that check. To make Docker itself refuse, give Servedash a socket proxy that only allows reading, instead of the socket:
+`READ_ONLY=true` is enforced by Servedash's own code. If someone ever found a way to run code inside Servedash, they would have the Docker socket and could skip that check. To block changes outside Servedash too, give it a socket proxy that refuses write requests, instead of the socket:
 
 ```yaml
 services:
@@ -169,7 +169,7 @@ services:
       - CONTAINERS=1   # list, inspect, stats, logs
       - IMAGES=1       # image update checks
       - INFO=1         # host info
-      # POST stays off: nothing can be started, stopped, created or removed
+      # POST stays off: no creating, starting, stopping or exec
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
@@ -200,6 +200,7 @@ volumes:
   servedash-data:
 ```
 
+- This limits the damage, but it isn't a full read-only guarantee. The proxy refuses requests to create, start, stop, restart or remove containers, and to run `exec`. It decides by request type, though, and some of Docker's GET requests do more than show status. Someone who takes over Servedash can still read other containers' environment variables (including any passwords in them), copy files out of other containers, and open Docker's attach connection, which can carry input to a container. So keep the password, and still don't expose Servedash to the internet.
 - This only makes sense together with `READ_ONLY=true`. Start/stop, the terminal and one-click updates need write access, and anything allowed to create containers can create one that mounts the host's root folder. A proxy that allows that protects nothing, so if you want those features, mount the socket as usual.
 - Keep the proxy on its own `internal` network like above. It has no password: anything that can reach port 2375 can use it.
 - Live logs of a container that prints nothing for 10 minutes stop there (the proxy's idle timeout). Click Follow again.
@@ -388,7 +389,7 @@ environment:
 
 ### 只读模式加 socket proxy
 
-`READ_ONLY=true` 是由 Servedash 自己的代码执行的。万一有人找到办法在 Servedash 里执行代码，他手上就有 Docker socket，可以绕过这个检查。要让 Docker 那一层也拒绝，就不要把 socket 直接交给 Servedash，改成给它一个只允许读取的 socket proxy：
+`READ_ONLY=true` 是由 Servedash 自己的代码执行的。万一有人找到办法在 Servedash 里执行代码，他手上就有 Docker socket，可以绕过这个检查。要在 Servedash 以外也挡住改动，就不要把 socket 直接交给它，改成给它一个会拒绝写入请求的 socket proxy：
 
 ```yaml
 services:
@@ -399,7 +400,7 @@ services:
       - CONTAINERS=1   # list, inspect, stats, logs
       - IMAGES=1       # image update checks
       - INFO=1         # host info
-      # POST stays off: nothing can be started, stopped, created or removed
+      # POST stays off: no creating, starting, stopping or exec
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
@@ -430,6 +431,7 @@ volumes:
   servedash-data:
 ```
 
+- 这样可以减少损害，但不保证完全只读。proxy 会拒绝创建、启动、停止、重启、删除容器和 `exec` 的请求。不过它是按请求类型来判断的，而 Docker 有些 GET 请求不只是查看状态。攻击者如果控制了 Servedash，还是可以读到其他容器的环境变量（包括里面的密码）、把其他容器里的文件复制出来，也可以打开 Docker 的 attach 连接，而这种连接可以向容器传送输入。所以还是要设密码，也不要把 Servedash 暴露在公网上。
 - 这只有和 `READ_ONLY=true` 一起用才有意义。启动/停止、终端和一键更新都需要写入权限，而能创建容器，就能创建一个挂载宿主机根目录的容器。允许这些操作的 proxy 什么也保护不了，所以想用这些功能，就照平常一样挂载 socket。
 - 像上面一样，把 proxy 放在它自己的 `internal` 网络里。它没有密码，任何连得到 2375 端口的东西都能用它。
 - 跟随一个 10 分钟都没有输出的容器时，live logs 会在那时停止（proxy 的闲置超时），再点一次 Follow 就好。

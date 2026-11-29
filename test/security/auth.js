@@ -308,7 +308,8 @@ function ws(base, container, cookie) {
     check('through the proxy: image update check reads the local image', !!pxUpd && ['current', 'update'].includes(pxUpd.status),
       JSON.stringify(pxUpd));
     // The point of the example: even code running inside Servedash can't
-    // write through this proxy.
+    // create, exec or restart through this proxy. It is not fully read-only:
+    // GET still reaches other containers' env, files and attach (see README).
     const pxWrite = fromContainer(NET_API, image, [
       ['POST', `http://${C_PROXY}:2375/containers/create`],
       ['POST', `http://${C_PROXY}:2375/containers/${C_TARGET}/exec`],
