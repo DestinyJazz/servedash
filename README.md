@@ -68,6 +68,8 @@ The value has to be a full `http://` or `https://` URL. Anything else is ignored
 
 ## Topology map
 
+![Topology map](assets/map.gif)
+
 Click the map icon next to the grid and list buttons. Each compose project's containers sit together inside a faint dashed outline, networks are the small diamonds that connect them, `depends_on` shows as dashed arrows, and containers with published ports hang off the globe on the left.
 
 The map moves with your containers:
@@ -81,6 +83,8 @@ Drag a node to move it (it stays where you drop it, double-click to let it go), 
 If your system asks for reduced motion, the map is drawn without the animations.
 
 ## Groups and hidden containers
+
+![Containers grouped by compose project](assets/groups.png)
 
 Click the stack icon next to the grid and list buttons to group containers by compose project. Each group shows how many containers it has and how many are running, stopped or unhealthy, and you can fold it away. Containers that weren't started by compose go in a "Standalone" group at the end. Drag to reorder works inside a group.
 
@@ -299,6 +303,8 @@ labels:
 
 ## 拓扑图
 
+![拓扑图](assets/map.gif)
+
 点 grid、list 按钮旁边的拓扑图标。每个 compose 项目的容器聚在一起，外面有一圈淡淡的虚线；network 是连接它们的小菱形；`depends_on` 是虚线箭头；有对外端口的容器连到左边的地球。
 
 图会跟着容器一起动：
@@ -312,6 +318,8 @@ labels:
 如果系统设定了"减少动态效果"，拓扑图会不带动画显示。
 
 ## 分组和隐藏容器
+
+![按 compose 项目分组](assets/groups.png)
 
 点 grid、list 按钮旁边的叠层图标，容器会按 compose 项目分组。每组显示容器数量，以及有几个在运行、停止或不健康，也可以折叠起来。不是用 compose 启动的容器放在最后的 "Standalone" 组。分组时拖拽排序只在组内有效。
 
